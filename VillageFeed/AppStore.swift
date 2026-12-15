@@ -682,12 +682,7 @@ final class AppStore {
         return true
     }
 
-    // MARK: - Density mechanics (plan 12)
-
-    /// Village threshold: Discover unlocks in a ZIP cluster at ~this many
-    /// active cooks with dishes. An empty deck teaches users the app is dead;
-    /// a filling count teaches them it's coming.
-    static let villageThreshold = 10
+    // MARK: - Invites (plan 12)
 
     /// My short invite code — first 8 hex chars of the user id. The invitee
     /// types it during setup; `profiles.referred_by` records it.
@@ -698,26 +693,6 @@ final class AppStore {
     /// Personal invite message for share sheets (plans 03-D1 / 12-B).
     var inviteMessage: String {
         LegalDocs.inviteMessage + "\n\nMy invite code: \(myReferralCode)"
-    }
-
-    /// Active cooks with at least one dish in my ZIP cluster (me included).
-    /// nil when I have no ZIP — the gate only applies to structured areas.
-    var nearbyCookCount: Int? {
-        guard let mine = me.areaCode, !mine.isEmpty else { return nil }
-        let others = people.filter { person in
-            person.status == .active && !person.dishes.isEmpty
-                && AreaProximity(mine: mine, theirs: person.areaCode) != .fartherOut
-                && AreaProximity(mine: mine, theirs: person.areaCode) != .unknown
-        }.count
-        return others + (me.dishes.isEmpty ? 0 : 1)
-    }
-
-    /// True when Discover should show the waitlist/recruiting state instead
-    /// of a near-empty deck (plan 12-B) — synced accounts in a structured
-    /// area that hasn't reached the threshold. Demo mode never gates.
-    var villageBelowThreshold: Bool {
-        guard sync != nil, hasCompletedFirstPull, let count = nearbyCookCount else { return false }
-        return count < Self.villageThreshold
     }
 
     // MARK: - Handoff planner (plan 05)

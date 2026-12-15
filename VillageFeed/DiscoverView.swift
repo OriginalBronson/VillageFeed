@@ -32,38 +32,6 @@ struct DiscoverView: View {
                     Spacer()
                     ProgressView("Setting the table…")
                     Spacer()
-                } else if store.villageBelowThreshold {
-                    // Village threshold (plan 12-B): an empty deck teaches
-                    // users the app is dead — a filling count teaches them
-                    // it's coming. Discover unlocks at the threshold.
-                    ScrollView {
-                        VStack(spacing: 16) {
-                            Text("🏘️").font(.system(size: 72)).padding(.top, 60)
-                            Text("Your village is forming")
-                                .font(.title2.bold())
-                            let count = store.nearbyCookCount ?? 0
-                            Text("\(count) of \(AppStore.villageThreshold) cooks in your area have dishes up. Discover opens when the village can feed itself.")
-                                .foregroundStyle(.secondary)
-                                .multilineTextAlignment(.center)
-                                .padding(.horizontal, 32)
-                            ProgressView(value: Double(count), total: Double(AppStore.villageThreshold))
-                                .padding(.horizontal, 48)
-                            ShareLink(item: store.inviteMessage) {
-                                Label("Invite a neighbor", systemImage: "square.and.arrow.up")
-                                    .font(.headline)
-                                    .frame(maxWidth: .infinity)
-                                    .padding(.vertical, 6)
-                            }
-                            .buttonStyle(.borderedProminent)
-                            .padding(.horizontal, 48)
-                            if store.me.dishes.isEmpty {
-                                Text("Your first dish counts toward the ten — post one from your profile.")
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                            }
-                        }
-                    }
-                    .refreshable { await refresh() }
                 } else if store.deck.isEmpty {
                     // The empty deck is launch-day reality in a hyperlocal app
                     // (plan 03-D1): give it a job — recruiting — instead of a
