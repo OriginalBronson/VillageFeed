@@ -212,7 +212,7 @@ final class SyncService: SyncBackend {
         var swipedIDs: [UUID]
         var blockedIDs: [UUID]
         // Server-truth matches so they survive reinstall / appear cross-device.
-        var matchedIDs: [UUID]
+        var matchedIDs: [UUID] = []
         var likedMeCount: Int
         var messages: [GroupMessage]
         // My server-side read markers per group (plan 07 unread model).
