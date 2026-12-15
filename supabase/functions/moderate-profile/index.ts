@@ -11,7 +11,7 @@
 
 import { createClient } from "jsr:@supabase/supabase-js@2";
 
-const MODEL = "claude-haiku-4-5"; // cheap classification tier — moderation cost control
+const MODEL = "claude-haiku-5-5"; // cheap classification tier — moderation cost control
 
 const SYSTEM = `You are the trust & safety reviewer for VillageFeed, a neighborhood app where \
 people trade portions of home-cooked meals. Review the profile and return a verdict:
@@ -31,13 +31,22 @@ Deno.serve(async (req) => {
   const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
   const supabase = createClient(Deno.env.get("SUPABASE_URL")!, serviceKey);
 
+  // The gateway verifies the JWT signature (verify_jwt = true), so its role
+  // claim is trustworthy. Matching the env key alone broke when the platform
+  // switched SUPABASE_SERVICE_ROLE_KEY to the new sb_secret_ format.
+  const jwt = authHeader.replace(/^Bearer\s+/i, "");
+  let role = "";
+  try {
+    const b64 = jwt.split(".")[1].replace(/-/g, "+").replace(/_/g, "/");
+    role = JSON.parse(atob(b64.padEnd(Math.ceil(b64.length / 4) * 4, "="))).role ?? "";
+  } catch (_) { /* not a JWT */ }
+
   let query;
-  if (authHeader.includes(serviceKey)) {
+  if (role === "service_role" || authHeader.includes(serviceKey)) {
     const { case_id } = await req.json().catch(() => ({}));
     query = supabase.from("review_cases").select("*").eq("resolved", false);
     if (case_id) query = query.eq("id", case_id);
   } else {
-    const jwt = authHeader.replace(/^Bearer\s+/i, "");
     const { data: { user } } = await supabase.auth.getUser(jwt);
     if (!user) return json({ error: "sign in required" }, 401);
 
@@ -112,7 +121,10 @@ Deno.serve(async (req) => {
     });
 
     if (!apiResponse.ok) {
-      results.push({ case: c.id, error: await apiResponse.text() });
+      // Record why, but leave ai_verdict null so the next call retries.
+      const detail = `Claude API ${apiResponse.status}: ${(await apiResponse.text()).slice(0, 500)}`;
+      await supabase.from("review_cases").update({ ai_rationale: detail }).eq("id", c.id);
+      results.push({ case: c.id, error: detail });
       continue;
     }
 

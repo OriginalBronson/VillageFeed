@@ -789,6 +789,30 @@ struct VillageFeedTests {
         func registerDeviceToken(_ token: String) async {}
     }
 
+    @Test func profileEditsSaveWhileInReviewAndZIPSurvivesHydrate() async {
+        // The reported bug: ZIP typed on the Profile tab, account in review,
+        // sign out and back in → ZIP gone.
+        let store = AppStore(persisted: false, seeded: true)
+        let backend = ScriptedBackend()
+        store.sync = backend
+        let uid = UUID()
+        store.adoptIdentity(uid)
+        store.applyMyRemoteProfile(remoteProfile(id: uid, name: "Ana", neighborhood: "Hillcrest",
+                                                 areaCode: "80302"))
+        #expect(store.me.areaCode == "80302") // hydrate keeps the server's ZIP
+        #expect(store.me.status == .pendingReview)
+
+        store.me.areaCode = "8030"           // half-typed: must not be sent
+        store.saveProfileNow()
+        await store.drainOutbox()
+        #expect(!backend.performed.contains { if case .pushProfile = $0 { true } else { false } })
+
+        store.me.areaCode = "80301"          // complete: saved despite review
+        store.saveProfileNow()
+        await store.drainOutbox()
+        #expect(backend.performed.contains { if case .pushProfile(let p) = $0 { p.areaCode == "80301" } else { false } })
+    }
+
     @Test func offlineMessageSurvivesRelaunchAndDeliversExactlyOnce() async throws {
         let store = AppStore(persisted: false, seeded: true)
         let backend = ScriptedBackend()

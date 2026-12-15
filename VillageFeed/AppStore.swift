@@ -344,6 +344,7 @@ final class AppStore {
     private func hydrate(from remote: UserProfile) {
         me.name = remote.name
         me.neighborhood = remote.neighborhood
+        me.areaCode = remote.areaCode
         me.bio = remote.bio
         me.dietaryTags = remote.dietaryTags
         // Moderation status is server-owned: only the server decides who is
@@ -357,6 +358,39 @@ final class AppStore {
         }
         profileReadiness = .ready
         persist()
+    }
+
+    // MARK: Profile edits (autosave)
+
+    @ObservationIgnored private var profileSaveTask: Task<Void, Never>?
+
+    /// Debounced save for Profile-tab edits, so typing doesn't send a push
+    /// per keystroke.
+    func scheduleProfileSave() {
+        profileSaveTask?.cancel()
+        profileSaveTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(1.5))
+            guard !Task.isCancelled else { return }
+            self?.saveProfileNow()
+        }
+    }
+
+    /// Saves now if an edit is still waiting out the debounce (leaving the
+    /// tab, signing out); otherwise does nothing.
+    func flushProfileSave() {
+        if profileSaveTask != nil { saveProfileNow() }
+    }
+
+    /// Saves my profile locally and queues it for the server. Saving is
+    /// independent of moderation status. Only complete profiles are sent: the
+    /// database rejects a half-typed ZIP, and a rejected op would block the
+    /// outbox behind it.
+    func saveProfileNow() {
+        profileSaveTask?.cancel()
+        profileSaveTask = nil
+        persist()
+        guard profileReadiness == .ready, Self.isProfileComplete(me) else { return }
+        enqueue(.pushProfile(me))
     }
 
     /// Finishes the creation wizard: normalizes the drafted fields and submits

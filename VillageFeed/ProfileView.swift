@@ -116,12 +116,16 @@ struct ProfileView: View {
                     } label: {
                         Label("Preview my card", systemImage: "rectangle.portrait.on.rectangle.portrait")
                     }
-                    Button("Submit profile for review") {
-                        store.submitMyProfileForReview()
+                    if auth.state != .signedIn {
+                        // Demo mode only: drives the local moderation prototype.
+                        // Signed in, edits autosave and review is requested for you.
+                        Button("Submit profile for review") {
+                            store.submitMyProfileForReview()
+                        }
+                        .disabled(store.me.status == .pendingReview || !AppStore.isProfileComplete(store.me))
                     }
-                    .disabled(store.me.status == .pendingReview || !AppStore.isProfileComplete(store.me))
                     if !AppStore.isProfileComplete(store.me) {
-                        Text("Add your name, neighborhood, a 5-digit ZIP, and at least one dish to submit.")
+                        Text("Changes won't save until you have a name, neighborhood, 5-digit ZIP, and at least one dish.")
                             .font(.caption)
                             .foregroundStyle(.red)
                     }
@@ -151,7 +155,12 @@ struct ProfileView: View {
                             LabeledContent("Signed in as", value: email)
                         }
                         Button("Sign out", role: .destructive) {
-                            Task { await auth.signOut() }
+                            Task {
+                                // Flush unsaved edits while the session can still deliver them.
+                                store.flushProfileSave()
+                                await store.drainOutbox()
+                                await auth.signOut()
+                            }
                         }
                         Button("Delete account…", role: .destructive) {
                             confirmingDeletion = true
@@ -191,6 +200,10 @@ struct ProfileView: View {
                 #endif
             }
             .navigationTitle("Profile")
+            // Edits autosave: there is no "save" step to forget, and saving
+            // never depends on moderation state.
+            .onChange(of: store.me) { store.scheduleProfileSave() }
+            .onDisappear { store.flushProfileSave() }
             .sheet(isPresented: $addingDish) {
                 DishEditorSheet()
             }
