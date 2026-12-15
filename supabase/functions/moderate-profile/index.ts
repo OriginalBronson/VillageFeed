@@ -4,9 +4,10 @@
 //
 // Deploy:  supabase functions deploy moderate-profile
 // Secrets: supabase secrets set ANTHROPIC_API_KEY=sk-ant-...
-// Invoke:  POST with { "case_id": "<uuid>" }, or {} to triage the whole queue.
-// Auth:    requires the service role key (never expose to the app); intended
-//          to be called from a scheduled job or the dashboard, not clients.
+// Invoke:  service role: POST { "case_id": "<uuid>" }, or {} for the whole queue.
+//          signed-in user: POST {} — opens (once) and triages the caller's own
+//          new_profile case. The app calls this after submitting its profile.
+// Auth:    service role key, or a user JWT (which can only ever review itself).
 
 import { createClient } from "jsr:@supabase/supabase-js@2";
 
@@ -22,20 +23,51 @@ undercooked meat preparations, alcohol — Terms of Service §5).
 - "escalate": ambiguous, or a report alleging real-world harm that a human should judge.
 Reported profiles are already frozen, so a wrong "approve" unfreezes them — be conservative.`;
 
+const json = (body: unknown, status = 200) =>
+  new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+
 Deno.serve(async (req) => {
   const authHeader = req.headers.get("Authorization") ?? "";
   const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
-  if (!authHeader.includes(serviceKey)) {
-    return new Response(JSON.stringify({ error: "service role required" }), { status: 401 });
+  const supabase = createClient(Deno.env.get("SUPABASE_URL")!, serviceKey);
+
+  let query;
+  if (authHeader.includes(serviceKey)) {
+    const { case_id } = await req.json().catch(() => ({}));
+    query = supabase.from("review_cases").select("*").eq("resolved", false);
+    if (case_id) query = query.eq("id", case_id);
+  } else {
+    const jwt = authHeader.replace(/^Bearer\s+/i, "");
+    const { data: { user } } = await supabase.auth.getUser(jwt);
+    if (!user) return json({ error: "sign in required" }, 401);
+
+    const { data: me } = await supabase
+      .from("profiles").select("status, name, neighborhood, area_code").eq("id", user.id).single();
+    // Non-error replies for "nothing to do": the app's outbox retries on
+    // errors, and a permanent no-op must not wedge it.
+    if (me?.status !== "pendingReview") return json({ triaged: [], status: me?.status ?? null });
+    const { count: dishCount } = await supabase
+      .from("dishes").select("id", { count: "exact", head: true }).eq("owner_id", user.id);
+    // Same bar as AppStore.isProfileComplete — the server is the enforcer.
+    const complete = me.name.trim() !== "" && me.neighborhood.trim() !== "" &&
+      /^[0-9]{5}$/.test(me.area_code) && (dishCount ?? 0) > 0;
+    if (!complete) return json({ triaged: [], status: me.status, reason: "profile incomplete" });
+
+    // One new_profile case per account, ever; repeat calls only retry a case
+    // the AI hasn't judged yet (e.g. the Claude API was down).
+    // ponytail: check-then-insert can race into a duplicate case; a partial unique index fixes it if that shows up.
+    const { data: existing } = await supabase.from("review_cases").select("id")
+      .eq("subject_id", user.id).eq("trigger_kind", "new_profile").limit(1);
+    if (!existing?.length) {
+      await supabase.from("review_cases").insert({ subject_id: user.id, trigger_kind: "new_profile" });
+    }
+    query = supabase.from("review_cases").select("*")
+      .eq("subject_id", user.id).eq("trigger_kind", "new_profile")
+      .eq("resolved", false).is("ai_verdict", null);
   }
 
-  const supabase = createClient(Deno.env.get("SUPABASE_URL")!, serviceKey);
-  const { case_id } = await req.json().catch(() => ({}));
-
-  let query = supabase.from("review_cases").select("*").eq("resolved", false);
-  if (case_id) query = query.eq("id", case_id);
   const { data: cases, error } = await query.limit(20);
-  if (error) return new Response(JSON.stringify({ error: error.message }), { status: 500 });
+  if (error) return json({ error: error.message }, 500);
 
   const results = [];
   for (const c of cases ?? []) {

@@ -223,11 +223,19 @@ final class SyncService: SyncBackend {
         var rsvps: [HandoffRSVP] = []
     }
 
-    func pull() async throws -> RemoteSnapshot {
+    func pull(near areaCode: String?) async throws -> RemoteSnapshot {
         let profiles: [ProfileRow]
-        if let withArea: [ProfileRow] = try? await client.from("profiles")
+        var query = client.from("profiles")
             .select("id,name,neighborhood,bio,dietary_tags,status,photo_path,area_code,created_at")
             .neq("id", value: userID)
+        // Your area = your ZIP's 3-digit prefix (the USPS sectional center),
+        // so the 500-row cap is spent on neighbors, not the whole country.
+        // ponytail: prefix match, swap for a real ZIP-distance table if
+        // neighbors across a prefix boundary need to see each other.
+        if let areaCode, AppStore.isValidZIP(areaCode) {
+            query = query.like("area_code", pattern: "\(areaCode.prefix(3))%")
+        }
+        if let withArea: [ProfileRow] = try? await query
             // Blowup guard, not pagination (ux-review B9): newest cooks first,
             // bounded. The real fix — geofenced RLS + paging — is a deferred
             // design (see docs/ux-review.md); this stops one dense ZIP from
@@ -813,6 +821,7 @@ final class SyncService: SyncBackend {
             case .report(let subjectID, let reason, let detail):
                 try await fileReport(subjectID: subjectID, reason: reason, detail: detail)
             case .pushProfile(let profile): try await pushProfile(profile)
+            case .requestReview: try await client.functions.invoke("moderate-profile")
             case .upsertPledge(let pledge): try await upsertPledge(pledge)
             case .deletePledge(let groupID, let weekStart):
                 try await deletePledge(groupID: groupID, weekStart: weekStart)

@@ -14,13 +14,12 @@ struct ProfileSetupView: View {
 
     private var isLastStep: Bool { step == Self.stepCount - 1 }
 
-    // Only the basics are mandatory — photo, bio, tags, and dishes can all be
-    // filled in later from the Profile tab. The last step re-checks them
+    // Required: name, neighborhood, ZIP (step 0) and one dish (last step).
+    // Photo, bio, and tags stay optional. The last step re-checks everything
     // because page-style TabViews can be swiped straight past step 0.
     private var canAdvance: Bool {
-        if step == 0 || isLastStep {
-            return AppStore.isProfileComplete(store.me)
-        }
+        if step == 0 { return AppStore.hasBasics(store.me) }
+        if isLastStep { return AppStore.isProfileComplete(store.me) }
         return true
     }
 
@@ -123,14 +122,14 @@ private struct SetupBasicsStep: View {
                     TextField("Neighborhood", text: $store.me.neighborhood)
                 }
                 SetupField(icon: "number") {
-                    TextField("ZIP code (optional)", text: Binding(
+                    TextField("ZIP code", text: Binding(
                         get: { store.me.areaCode ?? "" },
-                        set: { store.me.areaCode = $0.isEmpty ? nil : $0 }
+                        set: { store.me.areaCode = AppStore.normalizedZIP($0) }
                     ))
                     .keyboardType(.numberPad)
                     .textContentType(.postalCode)
                 }
-                Text("Use whatever neighborhood label your neighbors would recognize. Your ZIP sorts nearby cooks first and is never shown — VillageFeed never collects your precise location.")
+                Text("Use whatever neighborhood label your neighbors would recognize. Your ZIP is how we find cooks near you. It's never shown — VillageFeed never collects your precise location.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 // Invite attribution (plan 12-B): tells us which loops work.
@@ -206,7 +205,7 @@ private struct SetupDishStep: View {
     var body: some View {
         SetupPage(emoji: "🍲",
                   title: "Advertise a dish",
-                  subtitle: "What big batch would you trade portions of? You can skip this and add dishes later from your profile.") {
+                  subtitle: "What big batch would you trade portions of? Neighbors swipe on your dishes, so add at least one.") {
             VStack(spacing: 12) {
                 ForEach(store.me.dishes) { dish in
                     HStack {

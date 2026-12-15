@@ -409,11 +409,38 @@ struct VillageFeedTests {
     // MARK: - Profile creation & hydration
 
     private func remoteProfile(id: UUID, name: String, neighborhood: String,
-                               status: String = "pendingReview",
-                               dishes: [DishRow] = [], photoURL: URL? = nil) -> UserProfile {
-        UserProfile(row: ProfileRow(id: id, name: name, neighborhood: neighborhood, bio: "",
-                                    dietary_tags: [], status: status, photo_path: nil),
-                    dishes: dishes, photoURL: photoURL)
+                               status: String = "pendingReview", areaCode: String = "80302",
+                               dishes: [DishRow]? = nil, photoURL: URL? = nil) -> UserProfile {
+        let chili = DishRow(id: UUID(), owner_id: id, name: "Chili", emoji: "🌶️",
+                            blurb: "", portions: 4, allergen_note: "")
+        return UserProfile(row: ProfileRow(id: id, name: name, neighborhood: neighborhood, bio: "",
+                                           dietary_tags: [], status: status, photo_path: nil,
+                                           area_code: areaCode),
+                           dishes: dishes ?? [chili], photoURL: photoURL)
+    }
+
+    /// Fills the fields a profile must have to enter the app.
+    private func fillRequired(_ store: AppStore, name: String = "Bronson", neighborhood: String = "Riverside") {
+        store.me.name = name
+        store.me.neighborhood = neighborhood
+        store.me.areaCode = "80302"
+        store.me.dishes = [AppStore.seedMeDish]
+    }
+
+    @Test func zipIsRequiredAndValidated() {
+        #expect(AppStore.normalizedZIP("80 30-2x9") == "80302")
+        #expect(AppStore.normalizedZIP("abc") == nil)
+        #expect(AppStore.isValidZIP("80302"))
+        #expect(!AppStore.isValidZIP("8030"))
+        #expect(!AppStore.isValidZIP(nil))
+        let store = AppStore(persisted: false, seeded: true)
+        fillRequired(store)
+        #expect(AppStore.isProfileComplete(store.me))
+        store.me.areaCode = nil
+        #expect(!AppStore.hasBasics(store.me))
+        store.me.areaCode = "80302"
+        store.me.dishes = []
+        #expect(AppStore.hasBasics(store.me) && !AppStore.isProfileComplete(store.me))
     }
 
     @Test func bareServerRowStartsProfileSetupAndClearsSeedJunk() {
@@ -481,8 +508,7 @@ struct VillageFeedTests {
 
         // A profile the user actually created → straight into the app.
         let returning = AppStore(persisted: false, seeded: true)
-        returning.me.name = "Bronson"
-        returning.me.neighborhood = "Riverside"
+        fillRequired(returning)
         returning.applyMyRemoteProfile(nil)
         #expect(returning.profileReadiness == .ready)
     }
@@ -493,8 +519,7 @@ struct VillageFeedTests {
         let store = AppStore(persisted: false, seeded: true)
         let uid = UUID()
         store.adoptIdentity(uid)
-        store.me.name = "Bronson"
-        store.me.neighborhood = "Riverside"
+        fillRequired(store)
         store.applyMyRemoteProfile(remoteProfile(id: uid, name: "", neighborhood: ""))
         #expect(store.profileReadiness == .ready)
         #expect(store.me.name == "Bronson")
@@ -504,8 +529,7 @@ struct VillageFeedTests {
         let store = AppStore(persisted: false, seeded: true)
         store.adoptIdentity(UUID())
         store.prepareForProfileSetup(remoteName: nil)
-        store.me.name = "  Bronson "
-        store.me.neighborhood = " Riverside "
+        fillRequired(store, name: "  Bronson ", neighborhood: " Riverside ")
         store.completeProfileSetup()
         #expect(store.profileReadiness == .ready)
         #expect(store.me.name == "Bronson")
@@ -514,16 +538,15 @@ struct VillageFeedTests {
         #expect(store.pendingReviewCases.contains { $0.subjectID == store.me.id && $0.trigger == .newProfile })
     }
 
-    @Test func hydrationKeepsLocalApprovalButAdoptsServerFreeze() {
+    @Test func hydrationMirrorsServerStatus() {
         let store = AppStore(persisted: false, seeded: true)
         let uid = UUID()
         store.adoptIdentity(uid)
         store.me.status = .active
-        // Server rows sit at pendingReview (clients can't write status) — a
-        // locally approved profile stays active.
+        // Status is server-owned: a local "active" never outranks the server,
+        // or the app would claim you're visible while neighbors can't see you.
         store.applyMyRemoteProfile(remoteProfile(id: uid, name: "Ana", neighborhood: "Hillcrest"))
-        #expect(store.me.status == .active)
-        // But a server-side freeze always wins.
+        #expect(store.me.status == .pendingReview)
         store.applyMyRemoteProfile(remoteProfile(id: uid, name: "Ana", neighborhood: "Hillcrest",
                                                  status: "frozen"))
         #expect(store.me.status == .frozen)
@@ -741,7 +764,7 @@ struct VillageFeedTests {
         var pullCount = 0
         var pullOrderMarkers: [String] = []
 
-        func pull() async throws -> SyncService.RemoteSnapshot {
+        func pull(near areaCode: String?) async throws -> SyncService.RemoteSnapshot {
             guard online else { throw URLError(.notConnectedToInternet) }
             pullCount += 1
             pullOrderMarkers.append("pull")

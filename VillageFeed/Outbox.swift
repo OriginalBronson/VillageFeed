@@ -21,6 +21,7 @@ enum PendingOp: Codable, Equatable {
     case deleteSwipe(UUID)
     case report(subjectID: UUID, reason: ReportReason, detail: String?)
     case pushProfile(UserProfile)
+    case requestReview
     case upsertPledge(WeekPledge)
     case deletePledge(groupID: UUID, weekStart: String)
     case createHandoff(Handoff)
@@ -33,7 +34,7 @@ enum PendingOp: Codable, Equatable {
 /// exactly once" is the test that proves the outbox).
 @MainActor
 protocol SyncBackend: AnyObject {
-    func pull() async throws -> SyncService.RemoteSnapshot
+    func pull(near areaCode: String?) async throws -> SyncService.RemoteSnapshot
     func fetchMyProfile() async -> UserProfile?
     /// Executes one queued op; false = retry later (op stays queued).
     func perform(_ op: PendingOp) async -> Bool

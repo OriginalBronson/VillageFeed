@@ -73,9 +73,14 @@ final class AppStore {
         guard let sync else { return }
         await drainOutbox()
         do {
-            let snapshot = try await sync.pull()
+            let snapshot = try await sync.pull(near: me.areaCode)
             applyRemote(snapshot)
             pullFailed = false
+            // Waiting on review: mirror the server's verdict once it lands.
+            if me.status == .pendingReview, let mine = await sync.fetchMyProfile() {
+                me.status = mine.status
+                persist()
+            }
         } catch {
             pullFailed = true
         }
@@ -259,9 +264,31 @@ final class AppStore {
 
     // MARK: - Profile creation & hydration
 
-    static func isProfileComplete(_ profile: UserProfile) -> Bool {
+    /// What the wizard's first page must have: who you are and where. The ZIP
+    /// is what connects you to neighbors — without it there is no app.
+    static func hasBasics(_ profile: UserProfile) -> Bool {
         !profile.name.trimmingCharacters(in: .whitespaces).isEmpty
             && !profile.neighborhood.trimmingCharacters(in: .whitespaces).isEmpty
+            && isValidZIP(profile.areaCode)
+    }
+
+    /// The bar for entering the app (and, server-side, for moderation to
+    /// approve): basics plus one dish — a profile with nothing to trade gives
+    /// neighbors nothing to swipe on. Mirrored in moderate-profile.
+    static func isProfileComplete(_ profile: UserProfile) -> Bool {
+        hasBasics(profile) && !profile.dishes.isEmpty
+    }
+
+    // ponytail: US 5-digit ZIPs only; widen (and the DB check in 0018) for other countries.
+    static func isValidZIP(_ zip: String?) -> Bool {
+        guard let zip else { return false }
+        return zip.count == 5 && zip.allSatisfy(\.isASCII) && zip.allSatisfy(\.isNumber)
+    }
+
+    /// Input filter for ZIP fields: digits only, at most five.
+    static func normalizedZIP(_ input: String) -> String? {
+        let digits = String(input.filter { $0.isASCII && $0.isNumber }.prefix(5))
+        return digits.isEmpty ? nil : digits
     }
 
     // The untouched demo identity passes isProfileComplete, but it still
@@ -284,6 +311,9 @@ final class AppStore {
         }
         if Self.isProfileComplete(remote) {
             hydrate(from: remote)
+            // Still invisible to neighbors: (re)ask the server to review. The
+            // function is idempotent — an already-triaged case is a no-op.
+            if remote.status == .pendingReview { enqueue(.requestReview) }
         } else if Self.looksLikeRealProfile(me) {
             // Setup finished here but the push never landed (offline submit) —
             // the server is behind, not the user. Re-push instead of
@@ -316,12 +346,9 @@ final class AppStore {
         me.neighborhood = remote.neighborhood
         me.bio = remote.bio
         me.dietaryTags = remote.dietaryTags
-        // A locally approved profile stays active — the prototype's review
-        // queue resolves locally and clients can't write status server-side,
-        // so remote rows sit at pendingReview. Frozen/banned always wins.
-        if !(remote.status == .pendingReview && me.status == .active) {
-            me.status = remote.status
-        }
+        // Moderation status is server-owned: only the server decides who is
+        // visible, so the local copy just mirrors it.
+        me.status = remote.status
         if case .remote = remote.photo {
             me.photo = remote.photo
         }
@@ -940,6 +967,10 @@ final class AppStore {
     func submitMyProfileForReview() {
         me.status = .pendingReview
         enqueue(.pushProfile(me))
+        // Synced: the server reviews (ordered after the push, so it sees the
+        // final profile). Demo: the local prototype queue stands in.
+        enqueue(.requestReview)
+        guard sync == nil else { persist(); return }
         reviewQueue.append(ReviewCase(
             subjectID: me.id,
             subjectName: me.name,

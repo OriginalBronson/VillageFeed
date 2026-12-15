@@ -54,11 +54,11 @@ struct ProfileView: View {
                     TextField("Neighborhood", text: $store.me.neighborhood)
                     TextField("ZIP code", text: Binding(
                         get: { store.me.areaCode ?? "" },
-                        set: { store.me.areaCode = $0.isEmpty ? nil : $0 }
+                        set: { store.me.areaCode = AppStore.normalizedZIP($0) }
                     ))
                     .keyboardType(.numberPad)
                     .textContentType(.postalCode)
-                    Text("Your ZIP is used only to sort nearby cooks first — it's never shown to anyone.")
+                    Text("Your ZIP connects you with cooks in your area — it's never shown to anyone.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                     TextField("Bio", text: $store.me.bio, axis: .vertical)
@@ -119,7 +119,12 @@ struct ProfileView: View {
                     Button("Submit profile for review") {
                         store.submitMyProfileForReview()
                     }
-                    .disabled(store.me.status == .pendingReview)
+                    .disabled(store.me.status == .pendingReview || !AppStore.isProfileComplete(store.me))
+                    if !AppStore.isProfileComplete(store.me) {
+                        Text("Add your name, neighborhood, a 5-digit ZIP, and at least one dish to submit.")
+                            .font(.caption)
+                            .foregroundStyle(.red)
+                    }
                     if store.me.status == .pendingReview {
                         // Waiting shouldn't feel like vanishing (plan 03-P2).
                         Text("Your profile is in review — usually done within a few hours. You'll appear in Discover as soon as it's approved.")
