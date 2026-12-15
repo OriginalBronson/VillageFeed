@@ -341,7 +341,7 @@ struct VillageFeedTests {
         #expect(store.swipedIDs.isEmpty)
         #expect(store.messages.isEmpty)
         #expect(store.matchedIDs.isEmpty)
-        #expect(!store.deck.isEmpty) // seeded deck is back
+        #expect(store.deck.isEmpty == SupabaseConfig.isConfigured) // demo builds reseed; configured builds go blank
         #expect(store.me.dishes.isEmpty)
     }
 
@@ -428,6 +428,21 @@ struct VillageFeedTests {
         #expect(store.me.bio.isEmpty)              // seed bio cleared
         #expect(store.me.dietaryTags.isEmpty)      // seed tags cleared
         #expect(store.me.dishes.isEmpty)           // seed lasagna never leaks into a real account
+    }
+
+    @Test func switchingAccountsDoesNotLeakPreviousProfile() {
+        let store = AppStore(persisted: false, seeded: true)
+        store.adoptIdentity(UUID())
+        store.me.name = "Account A"
+        store.me.neighborhood = "Riverside"
+        store.enqueue(.pushProfile(store.me))
+        let b = UUID()
+        store.adoptIdentity(b)
+        store.applyMyRemoteProfile(remoteProfile(id: b, name: "", neighborhood: ""))
+        #expect(store.me.id == b)
+        #expect(store.me.name != "Account A")
+        #expect(!store.outbox.contains { if case .pushProfile(let p) = $0 { p.name == "Account A" } else { false } })
+        #expect(store.profileReadiness == .needsSetup)
     }
 
     @Test func demoModeEditsSurviveProfileSetupPrep() {

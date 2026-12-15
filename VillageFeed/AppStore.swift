@@ -46,6 +46,8 @@ final class AppStore {
     @ObservationIgnored var messageSubscription: Task<Void, Never>?
     // The outbox (plan 08): ordered, persisted queue of pending mutations.
     var outbox: [PendingOp] = []
+    // The auth user whose data this store holds; nil until the first sign-in.
+    private(set) var accountID: UUID?
     @ObservationIgnored private var draining = false
     @ObservationIgnored private var pathMonitor: NWPathMonitor?
 
@@ -176,6 +178,7 @@ final class AppStore {
             handoffs = state.handoffs ?? []
             handoffRSVPs = state.handoffRSVPs ?? []
             outbox = state.outbox ?? []
+            accountID = state.accountID
         } else if seeded {
             let seed = AppStore.seedPeople()
             me = UserProfile(
@@ -200,7 +203,17 @@ final class AppStore {
     // In synced mode "me" must carry the server-side auth user id so group
     // membership and swipe rows line up across devices.
     func adoptIdentity(_ uid: UUID) {
-        guard me.id != uid else { return }
+        // A different account signed in on this device: nothing local belongs
+        // to it, so start clean instead of carrying the last user's profile
+        // (and outbox) into the new account. Pre-sign-in demo edits
+        // (accountID == nil) still carry over to the first account.
+        if let accountID, accountID != uid {
+            let liveSync = sync
+            wipeLocalState()
+            sync = liveSync
+        }
+        accountID = uid
+        guard me.id != uid else { persist(); return }
         let old = me.id
         me = UserProfile(id: uid, name: me.name, neighborhood: me.neighborhood, bio: me.bio,
                          photo: me.photo, dietaryTags: me.dietaryTags, dishes: me.dishes,
@@ -217,6 +230,8 @@ final class AppStore {
         groups = snapshot.groups
         swipedIDs = snapshot.swipedIDs
         blockedIDs = snapshot.blockedIDs
+        // Matches are server-truth once synced (survives reinstall / other devices).
+        matchedIDs = snapshot.matchedIDs
         remoteLikedMeCount = snapshot.likedMeCount
         // Union by id so a message sent while offline isn't dropped by the pull.
         let remoteIDs = Set(snapshot.messages.map(\.id))
@@ -348,6 +363,14 @@ final class AppStore {
         reviewQueue = []
         messages = []
         reportDates = []
+        lastReadAt = [:]
+        failedMessageIDs = []
+        weekPledges = []
+        handoffs = []
+        handoffRSVPs = []
+        outbox = []
+        accountID = nil
+        hasCompletedFirstPull = false
         remoteLikedMeCount = nil
         profileReadiness = .ready
         lastSwipedCard = nil
@@ -364,7 +387,7 @@ final class AppStore {
             lastReadAt: lastReadAt, failedMessageIDs: failedMessageIDs,
             deckFilters: deckFilters, weekPledges: weekPledges,
             handoffs: handoffs, handoffRSVPs: handoffRSVPs,
-            outbox: outbox
+            outbox: outbox, accountID: accountID
         ))
     }
 
@@ -521,8 +544,14 @@ final class AppStore {
             matchedIDs.append(person.id)
             return .matched(person)
         case .group(let group):
-            guard liked else { return .none }
-            return join(group)
+            if liked { return join(group) }
+            // Record the pass server-side, or a passed group reappears out of the
+            // next pull's swipedIDs on this or another device. Queue it if offline.
+            if let sync {
+                do { _ = try await sync.recordSwipe(targetID: card.id, kind: "group", liked: false) }
+                catch { enqueue(.swipe(targetID: card.id, kind: "group", liked: false)) }
+            }
+            return .none
         }
     }
 

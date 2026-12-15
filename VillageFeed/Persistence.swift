@@ -21,6 +21,8 @@ struct PersistedState: Codable, Equatable {
     var handoffRSVPs: [HandoffRSVP]?
     // The outbox (plan 08): pending mutations survive relaunch.
     var outbox: [PendingOp]?
+    // Which auth user this snapshot belongs to; nil = never signed in.
+    var accountID: UUID?
 
     init(me: UserProfile, people: [UserProfile], groups: [MealGroup],
          swipedIDs: [UUID], matchedIDs: [UUID], blockedIDs: [UUID],
@@ -28,7 +30,7 @@ struct PersistedState: Codable, Equatable {
          lastReadAt: [UUID: Date]? = nil, failedMessageIDs: [UUID]? = nil,
          deckFilters: [DietaryTag]? = nil, weekPledges: [WeekPledge]? = nil,
          handoffs: [Handoff]? = nil, handoffRSVPs: [HandoffRSVP]? = nil,
-         outbox: [PendingOp]? = nil) {
+         outbox: [PendingOp]? = nil, accountID: UUID? = nil) {
         self.me = me
         self.people = people
         self.groups = groups
@@ -45,6 +47,7 @@ struct PersistedState: Codable, Equatable {
         self.handoffs = handoffs
         self.handoffRSVPs = handoffRSVPs
         self.outbox = outbox
+        self.accountID = accountID
     }
 }
 
