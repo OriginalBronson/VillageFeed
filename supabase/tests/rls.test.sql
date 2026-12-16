@@ -9,7 +9,7 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 
-select plan(23);
+select plan(24);
 
 -- ---------- Seed users ----------
 insert into auth.users (id, email) values
@@ -180,6 +180,12 @@ select test_as('00000000-0000-0000-0000-00000000000a');
 select is(
   public.add_group_member('00000000-0000-0000-0000-000000000e01', '00000000-0000-0000-0000-000000000020'),
   true, 'members can add someone they matched with');
+
+-- ---------- Only humans (SQL editor / service role) resolve cases (0024) ----------
+select test_as('00000000-0000-0000-0000-00000000000a');
+select throws_ok(
+  $$ select public.resolve_case(gen_random_uuid(), true) $$,
+  '42501', null, 'app users cannot resolve review cases');
 
 select * from finish();
 rollback;

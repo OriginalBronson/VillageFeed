@@ -12,8 +12,38 @@
 //          publishes exactly the reviewed draft via apply_profile_draft, so
 //          neighbors only ever see approved content.
 // Auth:    service role key, or a user JWT (which can only ever review itself).
+// Humans:  cases the AI doesn't approve are emailed to MODERATOR_EMAIL (via
+//          Resend, RESEND_API_KEY) with a one-line resolve_case to run (0024).
 
 import { createClient } from "jsr:@supabase/supabase-js@2";
+
+const PROJECT_REF = "swjnmgfyvagkyugsndiv";
+
+// Best effort: a failed email must never fail or block the review itself.
+// ponytail: one email per case; batch into a digest if volume makes it noisy.
+async function notifyModerator(caseID: string, why: string, summary: string) {
+  const key = Deno.env.get("RESEND_API_KEY");
+  const to = Deno.env.get("MODERATOR_EMAIL");
+  if (!key || !to) return;
+  const text = `${why}
+
+Profile:
+${summary}
+
+To decide, open the SQL editor:
+https://supabase.com/dashboard/project/${PROJECT_REF}/sql/new
+
+Approve:  select resolve_case('${caseID}', true);
+Reject:   select resolve_case('${caseID}', false);`;
+  await fetch("https://api.resend.com/emails", {
+    method: "POST",
+    headers: { "content-type": "application/json", authorization: `Bearer ${key}` },
+    body: JSON.stringify({
+      from: "VillageFeed <onboarding@resend.dev>",
+      to, subject: "VillageFeed: a profile needs your review", text,
+    }),
+  }).catch(() => {});
+}
 
 const MODEL = "claude-haiku-5-5"; // cheap classification tier — moderation cost control
 
@@ -177,6 +207,11 @@ Deno.serve(async (req) => {
       // Record why, but leave ai_verdict null so the next call retries.
       const detail = `Claude API ${apiResponse.status}: ${(await apiResponse.text()).slice(0, 500)}`;
       await supabase.from("review_cases").update({ ai_rationale: detail }).eq("id", c.id);
+      // Only the first failure: retries would otherwise email on every save.
+      if (!c.ai_rationale?.startsWith("Claude API")) {
+        await notifyModerator(c.id, `The AI reviewer couldn't run (${detail.slice(0, 200)}). ` +
+          "This profile waits until it does or you decide.", summary);
+      }
       results.push({ case: c.id, error: detail });
       continue;
     }
@@ -224,6 +259,9 @@ Deno.serve(async (req) => {
         .eq("id", c.subject_id).neq("status", "banned");
       if (c.trigger_kind !== "report") activate = activate.eq("status", "pendingReview");
       await activate;
+    }
+    if (!autoResolve && claimed?.length) {
+      await notifyModerator(c.id, `The AI reviewer said "${verdict}": ${rationale}`, summary);
     }
     results.push({ case: c.id, verdict });
   }
