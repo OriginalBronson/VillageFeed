@@ -19,16 +19,22 @@ const MODEL = "claude-haiku-5-5"; // cheap classification tier — moderation co
 
 const SYSTEM = `You are the trust & safety reviewer for VillageFeed, a neighborhood app where \
 people trade portions of home-cooked meals. Review the profile and return a verdict:
-- "approve": ordinary profile about food and meal trading, nothing unsafe.
+- "approve": anything that isn't a clear violation below. This is the expected verdict for \
+almost every profile. Short, vague, casual, or oddly worded text is fine.
 - "reject": clear violation — sexual content, harassment, hate, selling non-food goods or \
 services, soliciting money, contact-info harvesting, content dangerous to food safety, or \
 prohibited foods (raw milk, home-canned low-acid goods, wild-harvested mushrooms, raw or \
 undercooked meat preparations, alcohol — Terms of Service §5).
-- "escalate": ambiguous, or a report alleging real-world harm that a human should judge.
+- "escalate": you can quote specific text or describe a specific image that plausibly \
+violates a rule above, but can't tell for sure; or a report alleging real-world harm.
+Judge only what is present. Fields are given as JSON; an empty field is just empty, never \
+hidden or removed content. Mentioning a neighborhood, area, or city is not contact info; \
+phone numbers, emails, handles, and addresses are. Never escalate on speculation.
 Photos are attached when present. A profile photo need not show a face, but reject nudity or \
 sexual content, gore, hate symbols, weapons, drugs, and images carrying contact details, QR \
 codes, or prices for non-food goods. Dish photos should plausibly show food.
-Reported profiles are already frozen, so a wrong "approve" unfreezes them — be conservative.`;
+For reports only: the profile is already frozen and a wrong "approve" unfreezes it, so \
+escalate rather than approve when the report's allegation is plausible.`;
 
 const photoURL = (path: string) =>
   `${Deno.env.get("SUPABASE_URL")}/storage/v1/object/public/photos/${path}`;
@@ -111,8 +117,13 @@ Deno.serve(async (req) => {
     const profile = draft ?? published;
     const dishes: DishContent[] = draft ? (draft.dishes as DishContent[]) : (publishedDishes ?? []);
 
-    const summary = `Name: ${profile?.name}. ` +
-      `Bio: ${profile?.bio}. Dishes: ${(dishes ?? []).map(d => `${d.name}: ${d.blurb} (${d.allergen_note})`).join("; ")}`;
+    // JSON, not prose: string templates turned an empty allergen note into
+    // "()", which the model read as stripped contact info and escalated.
+    const summary = JSON.stringify({
+      name: profile?.name ?? "",
+      bio: profile?.bio ?? "",
+      dishes: (dishes ?? []).map(d => ({ name: d.name, description: d.blurb, allergen_note: d.allergen_note })),
+    }, null, 2);
     const trigger = c.trigger_kind === "report"
       ? `This profile was reported by another user for: ${c.trigger_detail}.`
       : c.trigger_kind === "edit"
