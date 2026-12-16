@@ -76,8 +76,9 @@ final class AppStore {
             let snapshot = try await sync.pull(near: me.areaCode)
             applyRemote(snapshot)
             pullFailed = false
-            // Waiting on review: mirror the server's verdict once it lands.
-            if me.status == .pendingReview, let mine = await sync.fetchMyProfile() {
+            // Status is server-owned and can change either way (an edit
+            // re-opens review, a verdict lands), so mirror it every refresh.
+            if let mine = await sync.fetchMyProfile(), mine.status != me.status {
                 me.status = mine.status
                 persist()
             }
@@ -391,6 +392,9 @@ final class AppStore {
         persist()
         guard profileReadiness == .ready, Self.isProfileComplete(me) else { return }
         enqueue(.pushProfile(me))
+        // A content change re-opens review server-side (0019); ask for the
+        // verdict right away. A no-op when nothing changed.
+        enqueue(.requestReview)
     }
 
     /// Finishes the creation wizard: normalizes the drafted fields and submits

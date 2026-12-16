@@ -131,11 +131,11 @@ struct ProfileView: View {
                     }
                     if store.me.status == .pendingReview {
                         // Waiting shouldn't feel like vanishing (plan 03-P2).
-                        Text("Your profile is in review — usually done within a few hours. You'll appear in Discover as soon as it's approved.")
+                        Text("Your profile is in review — usually under a minute. You'll appear in Discover as soon as it's approved.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     } else {
-                        Text("New and edited profiles are reviewed before they appear in Discover.")
+                        Text("Changes to your name, bio, photos, or dishes are reviewed before neighbors see them; you're hidden from Discover until then.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }

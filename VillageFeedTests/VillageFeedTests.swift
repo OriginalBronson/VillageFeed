@@ -811,6 +811,15 @@ struct VillageFeedTests {
         store.saveProfileNow()
         await store.drainOutbox()
         #expect(backend.performed.contains { if case .pushProfile(let p) = $0 { p.areaCode == "80301" } else { false } })
+        #expect(backend.performed.last == .requestReview) // every save asks for a verdict
+    }
+
+    @Test func photoPathsChangeExactlyWhenTheImageDoes() {
+        // 0019 re-reviews on photo_path change, so the path must track content.
+        let a = Data("image-a".utf8), b = Data("image-b".utf8)
+        #expect(SyncService.contentHash(a) == SyncService.contentHash(a))
+        #expect(SyncService.contentHash(a) != SyncService.contentHash(b))
+        #expect(SyncService.contentHash(a).count == 16)
     }
 
     @Test func offlineMessageSurvivesRelaunchAndDeliversExactlyOnce() async throws {

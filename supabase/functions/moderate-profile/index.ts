@@ -5,8 +5,9 @@
 // Deploy:  supabase functions deploy moderate-profile
 // Secrets: supabase secrets set ANTHROPIC_API_KEY=sk-ant-...
 // Invoke:  service role: POST { "case_id": "<uuid>" }, or {} for the whole queue.
-//          signed-in user: POST {} — opens (once) and triages the caller's own
-//          new_profile case. The app calls this after submitting its profile.
+//          signed-in user: POST {} — triages the caller's own open content
+//          case (opened by the 0019 edit triggers). The app calls this after
+//          every profile save.
 // Auth:    service role key, or a user JWT (which can only ever review itself).
 
 import { createClient } from "jsr:@supabase/supabase-js@2";
@@ -21,7 +22,13 @@ services, soliciting money, contact-info harvesting, content dangerous to food s
 prohibited foods (raw milk, home-canned low-acid goods, wild-harvested mushrooms, raw or \
 undercooked meat preparations, alcohol — Terms of Service §5).
 - "escalate": ambiguous, or a report alleging real-world harm that a human should judge.
+Photos are attached when present. A profile photo need not show a face, but reject nudity or \
+sexual content, gore, hate symbols, weapons, drugs, and images carrying contact details, QR \
+codes, or prices for non-food goods. Dish photos should plausibly show food.
 Reported profiles are already frozen, so a wrong "approve" unfreezes them — be conservative.`;
+
+const photoURL = (path: string) =>
+  `${Deno.env.get("SUPABASE_URL")}/storage/v1/object/public/photos/${path}`;
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
@@ -62,16 +69,17 @@ Deno.serve(async (req) => {
       /^[0-9]{5}$/.test(me.area_code) && (dishCount ?? 0) > 0;
     if (!complete) return json({ triaged: [], status: me.status, reason: "profile incomplete" });
 
-    // One new_profile case per account, ever; repeat calls only retry a case
-    // the AI hasn't judged yet (e.g. the Claude API was down).
-    // ponytail: check-then-insert can race into a duplicate case; a partial unique index fixes it if that shows up.
+    // Cases are opened by the database on every content change (0019); this
+    // only backfills a profile that predates those triggers. Repeat calls
+    // just retry a case the AI hasn't judged yet (e.g. the API was down).
+    // ponytail: check-then-insert can race into a duplicate case; harmless, the extra one is triaged too.
     const { data: existing } = await supabase.from("review_cases").select("id")
-      .eq("subject_id", user.id).eq("trigger_kind", "new_profile").limit(1);
+      .eq("subject_id", user.id).neq("trigger_kind", "report").limit(1);
     if (!existing?.length) {
       await supabase.from("review_cases").insert({ subject_id: user.id, trigger_kind: "new_profile" });
     }
     query = supabase.from("review_cases").select("*")
-      .eq("subject_id", user.id).eq("trigger_kind", "new_profile")
+      .eq("subject_id", user.id).neq("trigger_kind", "report")
       .eq("resolved", false).is("ai_verdict", null);
   }
 
@@ -81,15 +89,27 @@ Deno.serve(async (req) => {
   const results = [];
   for (const c of cases ?? []) {
     const { data: profile } = await supabase
-      .from("profiles").select("name, neighborhood, bio, dietary_tags").eq("id", c.subject_id).single();
+      .from("profiles").select("name, neighborhood, bio, dietary_tags, photo_path").eq("id", c.subject_id).single();
     const { data: dishes } = await supabase
-      .from("dishes").select("name, blurb, allergen_note").eq("owner_id", c.subject_id);
+      .from("dishes").select("name, blurb, allergen_note, photo_path").eq("owner_id", c.subject_id);
 
     const summary = `Name: ${profile?.name}. Neighborhood: ${profile?.neighborhood}. ` +
       `Bio: ${profile?.bio}. Dishes: ${(dishes ?? []).map(d => `${d.name}: ${d.blurb} (${d.allergen_note})`).join("; ")}`;
     const trigger = c.trigger_kind === "report"
       ? `This profile was reported by another user for: ${c.trigger_detail}.`
+      : c.trigger_kind === "edit"
+      ? "This profile was created or edited and is awaiting review of its current content."
       : "This is a newly submitted profile awaiting first review.";
+
+    // Text first, then each photo labelled so verdicts can name the image.
+    const content: unknown[] = [{ type: "text", text: `${trigger}\n\nProfile:\n${summary}` }];
+    const photos: [string, string][] = [];
+    if (profile?.photo_path) photos.push(["Profile photo", profile.photo_path]);
+    for (const d of dishes ?? []) if (d.photo_path) photos.push([`Dish photo: ${d.name}`, d.photo_path]);
+    for (const [label, path] of photos) {
+      content.push({ type: "text", text: label });
+      content.push({ type: "image", source: { type: "url", url: photoURL(path) } });
+    }
 
     const apiResponse = await fetch("https://api.anthropic.com/v1/messages", {
       method: "POST",
@@ -100,9 +120,13 @@ Deno.serve(async (req) => {
       },
       body: JSON.stringify({
         model: MODEL,
-        max_tokens: 300,
+        // A hard ceiling on thinking + answer, not a target: a typical review
+        // uses a few hundred tokens. 300 risked truncating the JSON once
+        // adaptive thinking and images were in play.
+        max_tokens: 4096,
         system: SYSTEM,
         output_config: {
+          effort: "medium",
           format: {
             type: "json_schema",
             schema: {
@@ -116,7 +140,7 @@ Deno.serve(async (req) => {
             },
           },
         },
-        messages: [{ role: "user", content: `${trigger}\n\nProfile:\n${summary}` }],
+        messages: [{ role: "user", content }],
       }),
     });
 
@@ -139,15 +163,25 @@ Deno.serve(async (req) => {
     } catch (_) { /* keep escalate */ }
 
     const autoResolve = verdict === "approve";
-    await supabase.from("review_cases").update({
+    // Only a still-open case may record a verdict: if the user edited while
+    // the AI was thinking, 0019 superseded this case and the approval would
+    // be for content that no longer exists.
+    const { data: claimed } = await supabase.from("review_cases").update({
       ai_verdict: verdict,
       ai_rationale: rationale,
       resolved: autoResolve,
       resolved_by: autoResolve ? "ai" : null,
-    }).eq("id", c.id);
+    }).eq("id", c.id).eq("resolved", false).select("id");
 
-    if (autoResolve) {
-      await supabase.from("profiles").update({ status: "active" }).eq("id", c.subject_id);
+    const { count: stillOpen } = await supabase.from("review_cases")
+      .select("id", { count: "exact", head: true })
+      .eq("subject_id", c.subject_id).eq("resolved", false);
+    if (autoResolve && claimed?.length && !stillOpen) {
+      // A content approval never unfreezes; only a report case's approval does.
+      let activate = supabase.from("profiles").update({ status: "active" })
+        .eq("id", c.subject_id).neq("status", "banned");
+      if (c.trigger_kind !== "report") activate = activate.eq("status", "pendingReview");
+      await activate;
     }
     results.push({ case: c.id, verdict });
   }

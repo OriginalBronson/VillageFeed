@@ -1,4 +1,5 @@
 import Foundation
+import CryptoKit
 import Supabase
 
 // Row DTOs mirror supabase/migrations/0001_init.sql column names exactly.
@@ -453,10 +454,18 @@ final class SyncService: SyncBackend {
         return String(path[range.upperBound...])
     }
 
+    /// Photo paths are named by content: a new image gets a new photo_path,
+    /// which is how the database sees a photo change and re-reviews (0019).
+    /// Re-saving the same image keeps its path, so it's not a new "edit".
+    // ponytail: replaced images stay in storage; prune old paths if bucket size matters.
+    static func contentHash(_ data: Data) -> String {
+        SHA256.hash(data: data).prefix(8).map { String(format: "%02x", $0) }.joined()
+    }
+
     func pushProfile(_ me: UserProfile) async throws {
         var photoPath: String?
         if case .data(let imageData) = me.photo {
-            let path = "\(userID.uuidString.lowercased())/profile.jpg"
+            let path = "\(userID.uuidString.lowercased())/profile-\(Self.contentHash(imageData)).jpg"
             do {
                 try await client.storage.from("photos").upload(
                     path,
@@ -486,7 +495,7 @@ final class SyncService: SyncBackend {
                 var dishPhotoPath: String?
                 switch dish.photo {
                 case .data(let imageData)?:
-                    let path = "\(userID.uuidString.lowercased())/dish-\(dish.id.uuidString.lowercased()).jpg"
+                    let path = "\(userID.uuidString.lowercased())/dish-\(dish.id.uuidString.lowercased())-\(Self.contentHash(imageData)).jpg"
                     do {
                         try await client.storage.from("photos").upload(
                             path, data: imageData,
