@@ -1,6 +1,10 @@
 import Foundation
+import PostgREST
 import Network
 import Observation
+import os
+
+let syncLog = Logger(subsystem: "com.bronsongarcia.VillageFeed", category: "sync")
 
 enum SwipeOutcome: Equatable {
     case none
@@ -72,7 +76,17 @@ final class AppStore {
         guard let sync else { return }
         await drainOutbox()
         do {
-            let snapshot = try await sync.pull(near: me.areaCode)
+            let snapshot: SyncService.RemoteSnapshot
+            do {
+                snapshot = try await sync.pull(near: me.areaCode)
+            } catch where Self.isExpiredToken(error) {
+                // The SDK renews tokens by the device clock; a clock running
+                // behind the server's never sees the token expire. Trust the
+                // server: renew, then retry once (and flush what it blocked).
+                guard await sync.refreshSession() else { throw error }
+                await drainOutbox()
+                snapshot = try await sync.pull(near: me.areaCode)
+            }
             applyRemote(snapshot)
             pullFailed = false
             // Status is server-owned and can change either way (an edit
@@ -84,8 +98,14 @@ final class AppStore {
                 persist()
             }
         } catch {
+            // The banner says *that* it failed; the log says *why*.
+            syncLog.error("pull failed: \(String(describing: error), privacy: .public)")
             pullFailed = true
         }
+    }
+
+    static func isExpiredToken(_ error: Error) -> Bool {
+        (error as? PostgrestError)?.code == "PGRST303"
     }
 
     // MARK: - Outbox (plan 08)

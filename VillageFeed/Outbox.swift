@@ -39,6 +39,9 @@ enum PendingOp: Codable, Equatable {
 protocol SyncBackend: AnyObject {
     func pull(near areaCode: String?) async throws -> SyncService.RemoteSnapshot
     func fetchMyProfile() async -> UserProfile?
+    /// Forces a new access token. For when the server says ours expired
+    /// even though the device's clock disagrees (clock skew).
+    func refreshSession() async -> Bool
     /// Executes one queued op; false = retry later (op stays queued).
     func perform(_ op: PendingOp) async -> Bool
     /// Direct-path swipe: the caller needs the mutual answer for the match

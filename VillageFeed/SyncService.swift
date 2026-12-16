@@ -230,10 +230,12 @@ final class SyncService: SyncBackend {
         // so the 500-row cap is spent on neighbors, not the whole country.
         // ponytail: prefix match, swap for a real ZIP-distance table if
         // neighbors across a prefix boundary need to see each other.
+        var scoped = false
         if let areaCode, AppStore.isValidZIP(areaCode) {
             query = query.like("area_code", pattern: "\(areaCode.prefix(3))%")
+            scoped = true
         }
-        if let withArea: [ProfileRow] = try? await query
+        if var withArea: [ProfileRow] = try? await query
             // Blowup guard, not pagination (ux-review B9): newest cooks first,
             // bounded. The real fix — geofenced RLS + paging — is a deferred
             // design (see docs/ux-review.md); this stops one dense ZIP from
@@ -241,6 +243,18 @@ final class SyncService: SyncBackend {
             .order("created_at", ascending: false)
             .limit(500)
             .execute().value {
+            // A thin area (launch reality) widens to everyone; the deck
+            // still ranks nearest first and labels distance honestly.
+            // ponytail: one cutoff for "thin"; tune or page once areas fill up.
+            if scoped, withArea.count < 50,
+               let wider: [ProfileRow] = try? await client.from("profiles")
+                .select("id,name,bio,dietary_tags,dietary_needs,status,photo_path,area_code,created_at")
+                .neq("id", value: userID)
+                .order("created_at", ascending: false)
+                .limit(500)
+                .execute().value {
+                withArea = wider
+            }
             profiles = withArea
         } else {
             // Pre-0010 schema fallback.
@@ -383,6 +397,10 @@ final class SyncService: SyncBackend {
 
     /// Fetches my own profile row (pull() deliberately excludes it). Returns
     /// nil on any failure so callers can fall back to local state.
+    func refreshSession() async -> Bool {
+        (try? await client.auth.refreshSession()) != nil
+    }
+
     func fetchMyProfile() async -> UserProfile? {
         do {
             var row: ProfileRow

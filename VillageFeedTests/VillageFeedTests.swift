@@ -1,4 +1,5 @@
 import Testing
+import PostgREST
 import Foundation
 import UIKit
 @testable import VillageFeed
@@ -764,12 +765,19 @@ struct VillageFeedTests {
 
         func pull(near areaCode: String?) async throws -> SyncService.RemoteSnapshot {
             guard online else { throw URLError(.notConnectedToInternet) }
+            if expireTokenOnce {
+                expireTokenOnce = false
+                throw PostgrestError(code: "PGRST303", message: "JWT expired")
+            }
             pullCount += 1
             pullOrderMarkers.append("pull")
             return SyncService.RemoteSnapshot(people: [], groups: [], swipedIDs: [],
                                               blockedIDs: [], likedMeCount: 0, messages: [])
         }
         func fetchMyProfile() async -> UserProfile? { nil }
+        var expireTokenOnce = false
+        var refreshCount = 0
+        func refreshSession() async -> Bool { refreshCount += 1; return true }
         func perform(_ op: PendingOp) async -> Bool {
             guard online else { return false }
             performed.append(op)
@@ -852,6 +860,19 @@ struct VillageFeedTests {
         #expect(SyncService.contentHash(a) == SyncService.contentHash(a))
         #expect(SyncService.contentHash(a) != SyncService.contentHash(b))
         #expect(SyncService.contentHash(a).count == 16)
+    }
+
+    @Test func expiredTokenRenewsAndRetriesInsteadOfShowingOffline() async {
+        // Device clock behind the server: the SDK thinks the token is fresh,
+        // the server says expired. Renew and retry; don't claim we're offline.
+        let store = AppStore(persisted: false, seeded: true)
+        let backend = ScriptedBackend()
+        backend.expireTokenOnce = true
+        store.sync = backend
+        await store.refreshFromServer()
+        #expect(backend.refreshCount == 1)
+        #expect(!store.pullFailed)
+        #expect(backend.pullCount == 1)
     }
 
     @Test func offlineMessageSurvivesRelaunchAndDeliversExactlyOnce() async throws {
