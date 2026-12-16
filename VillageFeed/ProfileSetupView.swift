@@ -215,9 +215,6 @@ private struct SetupDishStep: View {
                         }
                         Text(dish.name)
                         Spacer()
-                        Text("\(dish.portions) portions")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
                         Button {
                             store.me.dishes.removeAll { $0.id == dish.id }
                             store.persist()

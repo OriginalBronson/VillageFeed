@@ -66,7 +66,7 @@ struct WeekTableSection: View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(memberName(pledge.memberID))
                             .font(.subheadline.weight(.medium))
-                        Text("\(pledge.dishName) · \(pledge.portions) portions")
+                        Text("\(pledge.dishEmoji) \(pledge.dishName)")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
@@ -206,13 +206,12 @@ struct WeekTableSection: View {
     }
 }
 
-/// Pick one of my dishes + portion count for this week.
+/// Pick which of my dishes I'm bringing this week.
 struct PledgeSheet: View {
     @Environment(AppStore.self) private var store
     @Environment(\.dismiss) private var dismiss
     let group: MealGroup
     @State private var selectedDish: Dish?
-    @State private var portions = 6
 
     var body: some View {
         NavigationStack {
@@ -227,7 +226,6 @@ struct PledgeSheet: View {
                         ForEach(store.me.dishes) { dish in
                             Button {
                                 selectedDish = dish
-                                portions = dish.portions
                             } label: {
                                 HStack {
                                     Text(dish.emoji)
@@ -241,9 +239,6 @@ struct PledgeSheet: View {
                             }
                             .buttonStyle(.plain)
                         }
-                    }
-                    Section("Portions") {
-                        Stepper("Portions to trade: \(portions)", value: $portions, in: 1...50)
                     }
                     // Plan 13 #2: the app knows both the dish's allergens and the
                     // table's declared allergies — say so at pledge time, when it
@@ -274,7 +269,7 @@ struct PledgeSheet: View {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Pledge") {
                         if let dish = selectedDish {
-                            store.pledge(dish: dish, portions: portions, in: group)
+                            store.pledge(dish: dish, in: group)
                         }
                         dismiss()
                     }

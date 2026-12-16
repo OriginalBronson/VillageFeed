@@ -77,9 +77,6 @@ struct PersonCard: View {
                                     }
                                     Text(dish.name).font(.subheadline.weight(.medium))
                                     Spacer()
-                                    Text("\(dish.portions) portions")
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
                                 }
                                 if !dish.allergenNote.isEmpty {
                                     Label(dish.allergenNote, systemImage: "exclamationmark.triangle")
@@ -113,7 +110,7 @@ struct PersonCard: View {
         if !person.bio.isEmpty { parts.append(person.bio) }
         if !person.dishes.isEmpty {
             parts.append("Offering " + person.dishes.prefix(2)
-                .map { "\($0.name), \($0.portions) portions" }.joined(separator: "; ") + ".")
+                .map(\.name).joined(separator: "; ") + ".")
         }
         if !person.dietaryTags.isEmpty {
             parts.append("Dietary needs: " + person.dietaryTags.map(\.rawValue).joined(separator: ", ") + ".")

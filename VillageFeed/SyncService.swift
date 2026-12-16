@@ -37,7 +37,6 @@ struct DishRow: Codable, Equatable {
     var name: String
     var emoji: String
     var blurb: String
-    var portions: Int
     var allergen_note: String
     var photo_path: String?
 }
@@ -126,7 +125,6 @@ struct PledgeRow: Codable, Equatable {
     var dish_id: UUID?
     var dish_name: String
     var dish_emoji: String
-    var portions: Int
     var week_start: String
 }
 
@@ -178,8 +176,7 @@ extension UserProfile {
                 ?? .placeholder(emoji: "🧑‍🍳", hue: Double(abs(row.id.hashValue % 100)) / 100.0),
             dietaryTags: row.dietary_tags.compactMap(DietaryTag.init(rawValue:)),
             dishes: dishes.map {
-                Dish(id: $0.id, name: $0.name, emoji: $0.emoji, blurb: $0.blurb,
-                     portions: $0.portions, allergenNote: $0.allergen_note,
+                Dish(id: $0.id, name: $0.name, emoji: $0.emoji, blurb: $0.blurb, allergenNote: $0.allergen_note,
                      photo: dishPhotoURLs[$0.id].map(Photo.remote))
             },
             likesYou: false, // "who liked you" is entitlement-gated server data (edge function, later)
@@ -259,7 +256,7 @@ final class SyncService: SyncBackend {
         for start in stride(from: 0, to: ownerIDs.count, by: 100) {
             let chunk = Array(ownerIDs[start..<min(start + 100, ownerIDs.count)])
             let rows: [DishRow] = try await client.from("dishes")
-                .select("id,owner_id,name,emoji,blurb,portions,allergen_note,photo_path")
+                .select("id,owner_id,name,emoji,blurb,allergen_note,photo_path")
                 .in("owner_id", values: chunk)
                 .execute().value
             dishes.append(contentsOf: rows)
@@ -313,7 +310,7 @@ final class SyncService: SyncBackend {
         // Handoff planner (plan 05): RLS scopes all three to my groups.
         // Empty against a pre-0012 schema.
         let pledgeRows: [PledgeRow] = (try? await client.from("week_pledges")
-            .select("id,group_id,member_id,dish_id,dish_name,dish_emoji,portions,week_start")
+            .select("id,group_id,member_id,dish_id,dish_name,dish_emoji,week_start")
             .execute().value) ?? []
         let handoffRows: [HandoffRow] = (try? await client.from("handoffs")
             .select("id,group_id,spot,at,proposed_by,week_start")
@@ -369,8 +366,7 @@ final class SyncService: SyncBackend {
             },
             pledges: pledgeRows.map {
                 WeekPledge(id: $0.id, groupID: $0.group_id, memberID: $0.member_id,
-                           dishID: $0.dish_id, dishName: $0.dish_name, dishEmoji: $0.dish_emoji,
-                           portions: $0.portions, weekStart: $0.week_start)
+                           dishID: $0.dish_id, dishName: $0.dish_name, dishEmoji: $0.dish_emoji, weekStart: $0.week_start)
             },
             handoffs: handoffRows.map {
                 Handoff(id: $0.id, groupID: $0.group_id, spot: $0.spot, at: $0.at,
@@ -404,7 +400,7 @@ final class SyncService: SyncBackend {
                     .execute().value
             }
             var dishes: [DishRow] = try await client.from("dishes")
-                .select("id,owner_id,name,emoji,blurb,portions,allergen_note,photo_path")
+                .select("id,owner_id,name,emoji,blurb,allergen_note,photo_path")
                 .eq("owner_id", value: userID)
                 .execute().value
             // My unpublished edit wins locally: I see what I wrote, neighbors
@@ -542,7 +538,7 @@ final class SyncService: SyncBackend {
         for dish in me.dishes {
             dishRows.append(DishRow(
                 id: dish.id, owner_id: userID, name: dish.name, emoji: dish.emoji,
-                blurb: dish.blurb, portions: dish.portions, allergen_note: dish.allergenNote,
+                blurb: dish.blurb, allergen_note: dish.allergenNote,
                 photo_path: try await draftPhotoPath(dish.photo, name: "dish-\(dish.id.uuidString.lowercased())")))
         }
         try await client.from("profile_drafts")
@@ -706,7 +702,7 @@ final class SyncService: SyncBackend {
             .upsert(PledgeRow(id: pledge.id, group_id: pledge.groupID,
                               member_id: pledge.memberID, dish_id: pledge.dishID,
                               dish_name: pledge.dishName, dish_emoji: pledge.dishEmoji,
-                              portions: pledge.portions, week_start: pledge.weekStart),
+                              week_start: pledge.weekStart),
                     onConflict: "group_id,member_id,week_start")
             .execute()
     }

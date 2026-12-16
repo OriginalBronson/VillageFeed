@@ -28,17 +28,15 @@ struct Dish: Identifiable, Equatable, Hashable, Codable {
     var name: String
     var emoji: String
     var blurb: String
-    var portions: Int
     var allergenNote: String
     var photo: Photo?
 
-    init(id: UUID = UUID(), name: String, emoji: String, blurb: String = "", portions: Int = 6,
+    init(id: UUID = UUID(), name: String, emoji: String, blurb: String = "",
          allergenNote: String = "", photo: Photo? = nil) {
         self.id = id
         self.name = name
         self.emoji = emoji
         self.blurb = blurb
-        self.portions = portions
         self.allergenNote = allergenNote
         self.photo = photo
     }
@@ -165,7 +163,7 @@ struct GroupMessage: Identifiable, Equatable, Codable {
     var text: String
     let sentAt: Date
     // Optional so snapshots persisted before the chat upgrade still decode.
-    // System messages ("Sam pledged 12 portions…") render as centered captions.
+    // System messages ("Sam is bringing brisket") render as centered captions.
     var isSystem: Bool?
 
     var system: Bool { isSystem ?? false }
@@ -184,7 +182,7 @@ struct GroupMessage: Identifiable, Equatable, Codable {
 
 // MARK: - Handoff planner (plan 05)
 
-/// A member's commitment for the week: "I'm bringing 12 portions of brisket."
+/// A member's commitment for the week: "I'm bringing brisket."
 /// Dish fields are denormalized so the pledge survives dish edits/deletion.
 struct WeekPledge: Identifiable, Equatable, Codable {
     let id: UUID
@@ -193,20 +191,18 @@ struct WeekPledge: Identifiable, Equatable, Codable {
     var dishID: UUID?
     var dishName: String
     var dishEmoji: String
-    var portions: Int
     /// "yyyy-MM-dd" of the local Monday — string keeps date-only semantics
     /// exact across time zones and codecs.
     var weekStart: String
 
     init(id: UUID = UUID(), groupID: UUID, memberID: UUID, dishID: UUID?,
-         dishName: String, dishEmoji: String, portions: Int, weekStart: String) {
+         dishName: String, dishEmoji: String, weekStart: String) {
         self.id = id
         self.groupID = groupID
         self.memberID = memberID
         self.dishID = dishID
         self.dishName = dishName
         self.dishEmoji = dishEmoji
-        self.portions = portions
         self.weekStart = weekStart
     }
 }

@@ -86,9 +86,6 @@ struct ProfileView: View {
                                     }
                                     Text(dish.name)
                                     Spacer()
-                                    Text("\(dish.portions) portions")
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
                                 }
                                 if !dish.allergenNote.isEmpty {
                                     Label(dish.allergenNote, systemImage: "exclamationmark.triangle")
@@ -300,7 +297,6 @@ struct DishEditorSheet: View {
     @State private var emoji: String
     @State private var blurb: String
     @State private var allergens: String
-    @State private var portions: Int
     @State private var photoItem: PhotosPickerItem?
     @State private var photoData: Data?
     private let existingPhoto: Photo?
@@ -311,7 +307,6 @@ struct DishEditorSheet: View {
         _emoji = State(initialValue: editing?.emoji ?? "🍲")
         _blurb = State(initialValue: editing?.blurb ?? "")
         _allergens = State(initialValue: editing?.allergenNote ?? "")
-        _portions = State(initialValue: editing?.portions ?? 6)
         existingPhoto = editing?.photo
     }
 
@@ -321,7 +316,6 @@ struct DishEditorSheet: View {
                 Section("The dish") {
                     TextField("Name (e.g. Sunday Ragù)", text: $name)
                     TextField("One-line description", text: $blurb)
-                    Stepper("Portions to trade: \(portions)", value: $portions, in: 1...50)
                 }
                 Section("Emoji") {
                     FoodEmojiGrid(selection: $emoji)
@@ -371,7 +365,6 @@ struct DishEditorSheet: View {
                             name: name.trimmingCharacters(in: .whitespaces),
                             emoji: emoji.isEmpty ? "🍲" : emoji,
                             blurb: blurb.trimmingCharacters(in: .whitespaces),
-                            portions: portions,
                             allergenNote: allergens.trimmingCharacters(in: .whitespaces),
                             photo: photoData.map(Photo.data) ?? existingPhoto
                         )

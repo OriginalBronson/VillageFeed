@@ -162,7 +162,7 @@ final class AppStore {
     static let seedMeZIP = "80302"
     static let seedMeBio = "Big-batch cook looking to eat something other than my own lasagna five nights running."
     static let seedMeTags: [DietaryTag] = [.highProtein]
-    static let seedMeDish = Dish(name: "Classic Lasagna", emoji: "🍝", blurb: "Family recipe, feeds an army", portions: 8)
+    static let seedMeDish = Dish(name: "Classic Lasagna", emoji: "🍝", blurb: "Family recipe, feeds an army")
 
     // Seeded demo people exist ONLY when no backend is configured (plan
     // 01-A4): a configured build must never show fictional cooks — not even
@@ -775,15 +775,15 @@ final class AppStore {
     }
 
     /// Pledge (or re-pledge) my dish for this week; the chat carries the news.
-    func pledge(dish: Dish, portions: Int, in group: MealGroup) {
+    func pledge(dish: Dish, in group: MealGroup) {
         let week = WeekClock.weekStart()
         let pledge = WeekPledge(groupID: group.id, memberID: me.id, dishID: dish.id,
                                 dishName: dish.name, dishEmoji: dish.emoji,
-                                portions: portions, weekStart: week)
+                                weekStart: week)
         weekPledges.removeAll { $0.groupID == group.id && $0.memberID == me.id && $0.weekStart == week }
         weekPledges.append(pledge)
         enqueue(.upsertPledge(pledge))
-        sendMessage("\(me.name) pledged \(portions) portions of \(dish.name) \(dish.emoji)",
+        sendMessage("\(me.name) is bringing \(dish.name) \(dish.emoji)",
                     in: group, isSystem: true)
         persist()
     }
@@ -1070,55 +1070,55 @@ final class AppStore {
             UserProfile(name: "Maya", bio: "Sunday sauce specialist. My freezer is a lending library.",
                         photo: .placeholder(emoji: "👩🏽‍🍳", hue: 0.02),
                         dietaryTags: [.vegetarian, .nutAllergy],
-                        dishes: [Dish(name: "Eggplant Parm", emoji: "🍆", blurb: "Crispy, saucy, nut-free kitchen", portions: 6),
-                                 Dish(name: "Minestrone", emoji: "🥣", blurb: "Beans from scratch", portions: 8)],
+                        dishes: [Dish(name: "Eggplant Parm", emoji: "🍆", blurb: "Crispy, saucy, nut-free kitchen"),
+                                 Dish(name: "Minestrone", emoji: "🥣", blurb: "Beans from scratch")],
                         likesYou: true, areaCode: "80302"),
             UserProfile(name: "Dario", bio: "I make more birria than one man should own.",
                         photo: .placeholder(emoji: "🌮", hue: 0.08),
                         dietaryTags: [.glutenFree],
-                        dishes: [Dish(name: "Beef Birria", emoji: "🌮", blurb: "48-hour braise, consommé included", portions: 10)],
+                        dishes: [Dish(name: "Beef Birria", emoji: "🌮", blurb: "48-hour braise, consommé included")],
                         likesYou: true, areaCode: "80304"),
             UserProfile(name: "Priya", bio: "Dal for days. Literally — that's the problem.",
                         photo: .placeholder(emoji: "🍛", hue: 0.12),
                         dietaryTags: [.vegan, .glutenFree],
-                        dishes: [Dish(name: "Chana Masala", emoji: "🍛", blurb: "Medium heat, extra ginger", portions: 8),
-                                 Dish(name: "Coconut Dal", emoji: "🥥", blurb: "Weeknight comfort", portions: 6)],
+                        dishes: [Dish(name: "Chana Masala", emoji: "🍛", blurb: "Medium heat, extra ginger"),
+                                 Dish(name: "Coconut Dal", emoji: "🥥", blurb: "Weeknight comfort")],
                         likesYou: false, areaCode: "80524"),
             UserProfile(name: "Sam", bio: "Smoker in the backyard, brisket in my heart.",
                         photo: .placeholder(emoji: "🧔🏻", hue: 0.55),
                         dietaryTags: [.highProtein],
-                        dishes: [Dish(name: "Smoked Brisket", emoji: "🍖", blurb: "14 hours over oak", portions: 12)],
+                        dishes: [Dish(name: "Smoked Brisket", emoji: "🍖", blurb: "14 hours over oak")],
                         likesYou: true, areaCode: "80302"),
             UserProfile(name: "Lena", bio: "Soup season is every season.",
                         photo: .placeholder(emoji: "👩🏼‍🦰", hue: 0.32),
                         dietaryTags: [.pescatarian, .dairyFree],
-                        dishes: [Dish(name: "Salmon Chowder", emoji: "🐟", blurb: "Coconut milk base", portions: 6)],
+                        dishes: [Dish(name: "Salmon Chowder", emoji: "🐟", blurb: "Coconut milk base")],
                         likesYou: false, areaCode: "80305"),
             UserProfile(name: "Omar", bio: "My freekeh pilaf has a fan club of one (me). Help.",
                         photo: .placeholder(emoji: "👨🏽", hue: 0.45),
                         dietaryTags: [.halal, .noPork],
-                        dishes: [Dish(name: "Chicken Shawarma Plate", emoji: "🍗", blurb: "Garlic sauce from scratch", portions: 8),
-                                 Dish(name: "Freekeh Pilaf", emoji: "🌾", blurb: "Smoky green wheat", portions: 6)],
+                        dishes: [Dish(name: "Chicken Shawarma Plate", emoji: "🍗", blurb: "Garlic sauce from scratch"),
+                                 Dish(name: "Freekeh Pilaf", emoji: "🌾", blurb: "Smoky green wheat")],
                         likesYou: true, areaCode: "80304"),
             UserProfile(name: "Grace", bio: "Kimchi jjigae that will fix your whole week.",
                         photo: .placeholder(emoji: "🥘", hue: 0.95),
                         dietaryTags: [.shellfishAllergy],
-                        dishes: [Dish(name: "Kimchi Jjigae", emoji: "🥘", blurb: "Two-year kimchi, no shellfish", portions: 6)],
+                        dishes: [Dish(name: "Kimchi Jjigae", emoji: "🥘", blurb: "Two-year kimchi, no shellfish")],
                         likesYou: false, areaCode: "80524"),
             UserProfile(name: "Tomás", bio: "Feijoada Fridays. Bring a container.",
                         photo: .placeholder(emoji: "👨🏾‍🍳", hue: 0.68),
                         dietaryTags: [],
-                        dishes: [Dish(name: "Feijoada", emoji: "🫘", blurb: "Black beans, slow and low", portions: 10)],
+                        dishes: [Dish(name: "Feijoada", emoji: "🫘", blurb: "Black beans, slow and low")],
                         likesYou: true, areaCode: "80305"),
             UserProfile(name: "Noor", bio: "Baker first, cook second, portion-control never.",
                         photo: .placeholder(emoji: "🥖", hue: 0.15),
                         dietaryTags: [.vegetarian, .kosher],
-                        dishes: [Dish(name: "Shakshuka Kit", emoji: "🍳", blurb: "Sauce + fresh pita", portions: 6)],
+                        dishes: [Dish(name: "Shakshuka Kit", emoji: "🍳", blurb: "Sauce + fresh pita")],
                         likesYou: false, areaCode: "80302"),
             UserProfile(name: "Felix", bio: "Ramen nerd. Tare recipes welcome.",
                         photo: .placeholder(emoji: "🍜", hue: 0.83),
                         dietaryTags: [.mildSpice],
-                        dishes: [Dish(name: "Shoyu Ramen Kit", emoji: "🍜", blurb: "Broth, tare, noodles — assemble fresh", portions: 4)],
+                        dishes: [Dish(name: "Shoyu Ramen Kit", emoji: "🍜", blurb: "Broth, tare, noodles — assemble fresh")],
                         likesYou: true, areaCode: "80304")
         ]
     }

@@ -186,7 +186,7 @@ struct VillageFeedTests {
                              dietary_tags: ["Vegan", "not-a-real-tag"], status: "active",
                              photo_path: nil)
         let dish = DishRow(id: UUID(), owner_id: uid, name: "Pho", emoji: "🍜",
-                           blurb: "beefy", portions: 4, allergen_note: "fish sauce")
+                           blurb: "beefy", allergen_note: "fish sauce")
         let profile = UserProfile(row: row, dishes: [dish])
         #expect(profile.id == uid)
         #expect(profile.dietaryTags == [.vegan]) // unknown tags dropped, not crashed
@@ -413,7 +413,7 @@ struct VillageFeedTests {
                                status: String = "pendingReview", areaCode: String = "80302",
                                dishes: [DishRow]? = nil, photoURL: URL? = nil) -> UserProfile {
         let chili = DishRow(id: UUID(), owner_id: id, name: "Chili", emoji: "🌶️",
-                            blurb: "", portions: 4, allergen_note: "")
+                            blurb: "", allergen_note: "")
         return UserProfile(row: ProfileRow(id: id, name: name, bio: "",
                                            dietary_tags: [], status: status, photo_path: nil,
                                            area_code: areaCode),
@@ -488,7 +488,7 @@ struct VillageFeedTests {
         store.adoptIdentity(uid)
         let url = URL(string: "https://example.supabase.co/storage/v1/object/public/photos/x/profile.jpg")!
         let dish = DishRow(id: UUID(), owner_id: uid, name: "Pho", emoji: "🍜",
-                           blurb: "beefy", portions: 4, allergen_note: "fish sauce")
+                           blurb: "beefy", allergen_note: "fish sauce")
         store.applyMyRemoteProfile(remoteProfile(id: uid, name: "Ana",
                                                  status: "active", dishes: [dish], photoURL: url))
         #expect(store.profileReadiness == .ready)
@@ -692,7 +692,7 @@ struct VillageFeedTests {
         #expect(!store.hasCompletedTrade(in: group))
 
         // Walk the choreography the guide sequences: pledge → handoff → check in.
-        store.pledge(dish: Dish(name: "Stew", emoji: "🍲"), portions: 4, in: group)
+        store.pledge(dish: Dish(name: "Stew", emoji: "🍲"), in: group)
         store.proposeHandoff(spot: "Library steps", at: .now, in: group)
         let handoff = store.handoff(in: group)!
         #expect(!store.hasCompletedTrade(in: group)) // planned ≠ completed

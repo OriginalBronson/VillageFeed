@@ -377,9 +377,6 @@ struct PersonDetailSheet: View {
                                     Text(dish.emoji).font(.title3)
                                     Text(dish.name).font(.subheadline.weight(.semibold))
                                     Spacer()
-                                    Text("\(dish.portions) portions")
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
                                 }
                                 if !dish.blurb.isEmpty {
                                     Text(dish.blurb).font(.caption).foregroundStyle(.secondary)
@@ -480,7 +477,7 @@ struct GroupDetailSheet: View {
                             VStack(alignment: .leading) {
                                 Text(member.name).font(.subheadline.weight(.medium))
                                 if let dish = member.dishes.first {
-                                    Text("\(dish.emoji) \(dish.name) · \(dish.portions) portions")
+                                    Text("\(dish.emoji) \(dish.name)")
                                         .font(.caption)
                                         .foregroundStyle(.secondary)
                                 } else {
