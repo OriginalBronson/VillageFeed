@@ -51,7 +51,6 @@ struct ProfileView: View {
 
                 Section("About") {
                     TextField("Name", text: $store.me.name)
-                    TextField("Neighborhood", text: $store.me.neighborhood)
                     TextField("ZIP code", text: Binding(
                         get: { store.me.areaCode ?? "" },
                         set: { store.me.areaCode = AppStore.normalizedZIP($0) }
@@ -125,7 +124,7 @@ struct ProfileView: View {
                         .disabled(store.me.status == .pendingReview || !AppStore.isProfileComplete(store.me))
                     }
                     if !AppStore.isProfileComplete(store.me) {
-                        Text("Changes won't save until you have a name, neighborhood, 5-digit ZIP, and at least one dish.")
+                        Text("Changes won't save until you have a name, a 5-digit ZIP, and at least one dish.")
                             .font(.caption)
                             .foregroundStyle(.red)
                     }
@@ -426,7 +425,7 @@ struct PrivacySheet: View {
     var body: some View {
         List {
             Section("Your data") {
-                Text("Your card — name, neighborhood, bio, photo, dishes, and dietary pills — is visible to other signed-in users. Dietary needs can reveal health or religious information; share only what you're comfortable showing neighbors.")
+                Text("Your card — name, bio, photo, dishes, and dietary pills — is visible to other signed-in users. Dietary needs can reveal health or religious information; share only what you're comfortable showing neighbors.")
                 Text("We never collect your precise location. Neighborhood is whatever label you type.")
             }
             Section("Moderation") {

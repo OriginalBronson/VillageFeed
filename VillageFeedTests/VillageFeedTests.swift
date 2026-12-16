@@ -182,7 +182,7 @@ struct VillageFeedTests {
 
     @Test func profileRowMapsToUserProfile() {
         let uid = UUID()
-        let row = ProfileRow(id: uid, name: "Ana", neighborhood: "Hill", bio: "soups",
+        let row = ProfileRow(id: uid, name: "Ana", bio: "soups",
                              dietary_tags: ["Vegan", "not-a-real-tag"], status: "active",
                              photo_path: nil)
         let dish = DishRow(id: UUID(), owner_id: uid, name: "Pho", emoji: "🍜",
@@ -320,15 +320,16 @@ struct VillageFeedTests {
         })
     }
 
-    @Test func deckPutsMyNeighborhoodFirst() {
+    @Test func deckPutsMyAreaFirst() {
         let store = AppStore(persisted: false, seeded: true)
-        // Me is in Maplewood; the first person cards should all be Maplewood cooks
+        // Same-ZIP cooks rank ahead of everyone else
         let personCards = store.deck.compactMap { card -> UserProfile? in
             if case .person(let p) = card { return p }
             return nil
         }
-        let maplewoodCount = personCards.filter { $0.neighborhood == "Maplewood" }.count
-        #expect(personCards.prefix(maplewoodCount).allSatisfy { $0.neighborhood == "Maplewood" })
+        let mineCount = personCards.filter { $0.areaCode == AppStore.seedMeZIP }.count
+        #expect(mineCount > 0)
+        #expect(personCards.prefix(mineCount).allSatisfy { $0.areaCode == AppStore.seedMeZIP })
     }
 
     @Test func wipeLocalStateReturnsToSeedWorld() async {
@@ -408,21 +409,20 @@ struct VillageFeedTests {
 
     // MARK: - Profile creation & hydration
 
-    private func remoteProfile(id: UUID, name: String, neighborhood: String,
+    private func remoteProfile(id: UUID, name: String,
                                status: String = "pendingReview", areaCode: String = "80302",
                                dishes: [DishRow]? = nil, photoURL: URL? = nil) -> UserProfile {
         let chili = DishRow(id: UUID(), owner_id: id, name: "Chili", emoji: "🌶️",
                             blurb: "", portions: 4, allergen_note: "")
-        return UserProfile(row: ProfileRow(id: id, name: name, neighborhood: neighborhood, bio: "",
+        return UserProfile(row: ProfileRow(id: id, name: name, bio: "",
                                            dietary_tags: [], status: status, photo_path: nil,
                                            area_code: areaCode),
                            dishes: dishes ?? [chili], photoURL: photoURL)
     }
 
     /// Fills the fields a profile must have to enter the app.
-    private func fillRequired(_ store: AppStore, name: String = "Bronson", neighborhood: String = "Riverside") {
+    private func fillRequired(_ store: AppStore, name: String = "Bronson") {
         store.me.name = name
-        store.me.neighborhood = neighborhood
         store.me.areaCode = "80302"
         store.me.dishes = [AppStore.seedMeDish]
     }
@@ -448,10 +448,10 @@ struct VillageFeedTests {
         let uid = UUID()
         store.adoptIdentity(uid)
         // Row fresh from the signup trigger: name from Google metadata, rest empty.
-        store.applyMyRemoteProfile(remoteProfile(id: uid, name: "Bronson Thomas", neighborhood: ""))
+        store.applyMyRemoteProfile(remoteProfile(id: uid, name: "Bronson Thomas", areaCode: "", dishes: []))
         #expect(store.profileReadiness == .needsSetup)
         #expect(store.me.name == "Bronson Thomas") // prefilled from the server row
-        #expect(store.me.neighborhood.isEmpty)     // seed "Maplewood" cleared
+        #expect(store.me.areaCode == nil)          // seed ZIP cleared
         #expect(store.me.bio.isEmpty)              // seed bio cleared
         #expect(store.me.dietaryTags.isEmpty)      // seed tags cleared
         #expect(store.me.dishes.isEmpty)           // seed lasagna never leaks into a real account
@@ -461,11 +461,10 @@ struct VillageFeedTests {
         let store = AppStore(persisted: false, seeded: true)
         store.adoptIdentity(UUID())
         store.me.name = "Account A"
-        store.me.neighborhood = "Riverside"
         store.enqueue(.pushProfile(store.me))
         let b = UUID()
         store.adoptIdentity(b)
-        store.applyMyRemoteProfile(remoteProfile(id: b, name: "", neighborhood: ""))
+        store.applyMyRemoteProfile(remoteProfile(id: b, name: "", areaCode: "", dishes: []))
         #expect(store.me.id == b)
         #expect(store.me.name != "Account A")
         #expect(!store.outbox.contains { if case .pushProfile(let p) = $0 { p.name == "Account A" } else { false } })
@@ -480,7 +479,7 @@ struct VillageFeedTests {
         store.prepareForProfileSetup(remoteName: "Ignored Server Name")
         #expect(store.me.name == "Bronson") // typed values beat the server prefill
         #expect(store.me.bio == "I cook.")
-        #expect(store.me.neighborhood.isEmpty) // untouched seed value still blanked
+        #expect(store.me.areaCode == nil) // untouched seed value still blanked
     }
 
     @Test func completeServerProfileHydratesAndSkipsSetup() {
@@ -490,11 +489,10 @@ struct VillageFeedTests {
         let url = URL(string: "https://example.supabase.co/storage/v1/object/public/photos/x/profile.jpg")!
         let dish = DishRow(id: UUID(), owner_id: uid, name: "Pho", emoji: "🍜",
                            blurb: "beefy", portions: 4, allergen_note: "fish sauce")
-        store.applyMyRemoteProfile(remoteProfile(id: uid, name: "Ana", neighborhood: "Hillcrest",
+        store.applyMyRemoteProfile(remoteProfile(id: uid, name: "Ana",
                                                  status: "active", dishes: [dish], photoURL: url))
         #expect(store.profileReadiness == .ready)
         #expect(store.me.name == "Ana")
-        #expect(store.me.neighborhood == "Hillcrest")
         #expect(store.me.photo == .remote(url))
         #expect(store.me.dishes.map(\.name) == ["Pho"])
         #expect(store.me.status == .active)
@@ -520,7 +518,7 @@ struct VillageFeedTests {
         let uid = UUID()
         store.adoptIdentity(uid)
         fillRequired(store)
-        store.applyMyRemoteProfile(remoteProfile(id: uid, name: "", neighborhood: ""))
+        store.applyMyRemoteProfile(remoteProfile(id: uid, name: "", areaCode: "", dishes: []))
         #expect(store.profileReadiness == .ready)
         #expect(store.me.name == "Bronson")
     }
@@ -529,11 +527,10 @@ struct VillageFeedTests {
         let store = AppStore(persisted: false, seeded: true)
         store.adoptIdentity(UUID())
         store.prepareForProfileSetup(remoteName: nil)
-        fillRequired(store, name: "  Bronson ", neighborhood: " Riverside ")
+        fillRequired(store, name: "  Bronson ")
         store.completeProfileSetup()
         #expect(store.profileReadiness == .ready)
         #expect(store.me.name == "Bronson")
-        #expect(store.me.neighborhood == "Riverside")
         #expect(store.me.status == .pendingReview)
         #expect(store.pendingReviewCases.contains { $0.subjectID == store.me.id && $0.trigger == .newProfile })
     }
@@ -545,9 +542,9 @@ struct VillageFeedTests {
         store.me.status = .active
         // Status is server-owned: a local "active" never outranks the server,
         // or the app would claim you're visible while neighbors can't see you.
-        store.applyMyRemoteProfile(remoteProfile(id: uid, name: "Ana", neighborhood: "Hillcrest"))
+        store.applyMyRemoteProfile(remoteProfile(id: uid, name: "Ana"))
         #expect(store.me.status == .pendingReview)
-        store.applyMyRemoteProfile(remoteProfile(id: uid, name: "Ana", neighborhood: "Hillcrest",
+        store.applyMyRemoteProfile(remoteProfile(id: uid, name: "Ana",
                                                  status: "frozen"))
         #expect(store.me.status == .frozen)
     }
@@ -567,7 +564,7 @@ struct VillageFeedTests {
 
     @Test func plusSnapshotRevealsLikerIdentities() {
         let store = AppStore(persisted: false, seeded: true)
-        var liker = remoteProfile(id: UUID(), name: "Ana", neighborhood: "Hillcrest",
+        var liker = remoteProfile(id: UUID(), name: "Ana",
                                   status: "active")
         liker.likesYou = true
         store.applyRemote(SyncService.RemoteSnapshot(
@@ -645,16 +642,16 @@ struct VillageFeedTests {
     }
 
 
-    // MARK: - Discovery filters & neighborhoods (plan 06)
+    // MARK: - Discovery filters & proximity (plan 06)
 
     @Test func nutAllergyHardScreenHidesAllNutCards() {
         let store = AppStore(persisted: false, seeded: true)
         store.me.dietaryTags = [.nutAllergy]
-        let nutCook = UserProfile(name: "Nutty", neighborhood: "Maplewood", bio: "",
+        let nutCook = UserProfile(name: "Nutty", bio: "",
                                   photo: .placeholder(emoji: "🥜", hue: 0.1),
                                   dishes: [Dish(name: "Pecan Pie", emoji: "🥧", allergenNote: "contains nuts"),
                                            Dish(name: "Nut Loaf", emoji: "🍞", allergenNote: "nuts throughout")])
-        let mixedCook = UserProfile(name: "Mixed", neighborhood: "Maplewood", bio: "",
+        let mixedCook = UserProfile(name: "Mixed", bio: "",
                                     photo: .placeholder(emoji: "🍲", hue: 0.2),
                                     dishes: [Dish(name: "Pecan Pie", emoji: "🥧", allergenNote: "contains nuts"),
                                              Dish(name: "Safe Soup", emoji: "🥣", allergenNote: "")])
@@ -671,7 +668,7 @@ struct VillageFeedTests {
 
     @Test func dietaryConflictFlagsAllergicGroupMember() {
         let store = AppStore(persisted: false, seeded: true)
-        let allergic = UserProfile(name: "Maya", neighborhood: "Maplewood", bio: "",
+        let allergic = UserProfile(name: "Maya", bio: "",
                                    photo: .placeholder(emoji: "🌸", hue: 0.5),
                                    dietaryTags: [.nutAllergy])
         store.people.append(allergic)
@@ -729,13 +726,13 @@ struct VillageFeedTests {
         #expect(store.hiddenByFiltersCount == 0)
     }
 
-    @Test func zipProximityOutranksNeighborhoodLabel() {
+    @Test func zipProximityRanksCooks() {
         let store = AppStore(persisted: false, seeded: true)
         store.me.areaCode = "07040"
-        var sameZip = UserProfile(name: "Zippy", neighborhood: "Elsewhere", bio: "",
+        var sameZip = UserProfile(name: "Zippy", bio: "",
                                   photo: .placeholder(emoji: "🍲", hue: 0.3))
         sameZip.areaCode = "07040"
-        var adjacent = UserProfile(name: "Adjacent", neighborhood: "Elsewhere", bio: "",
+        var adjacent = UserProfile(name: "Adjacent", bio: "",
                                    photo: .placeholder(emoji: "🍲", hue: 0.4))
         adjacent.areaCode = "07041"
         store.applyRemote(SyncService.RemoteSnapshot(
@@ -797,7 +794,7 @@ struct VillageFeedTests {
         store.sync = backend
         let uid = UUID()
         store.adoptIdentity(uid)
-        store.applyMyRemoteProfile(remoteProfile(id: uid, name: "Ana", neighborhood: "Hillcrest",
+        store.applyMyRemoteProfile(remoteProfile(id: uid, name: "Ana",
                                                  areaCode: "80302"))
         #expect(store.me.areaCode == "80302") // hydrate keeps the server's ZIP
         #expect(store.me.status == .pendingReview)

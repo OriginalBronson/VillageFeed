@@ -58,14 +58,14 @@ Deno.serve(async (req) => {
     if (!user) return json({ error: "sign in required" }, 401);
 
     const { data: me } = await supabase
-      .from("profiles").select("status, name, neighborhood, area_code").eq("id", user.id).single();
+      .from("profiles").select("status, name, area_code").eq("id", user.id).single();
     // Non-error replies for "nothing to do": the app's outbox retries on
     // errors, and a permanent no-op must not wedge it.
     if (me?.status !== "pendingReview") return json({ triaged: [], status: me?.status ?? null });
     const { count: dishCount } = await supabase
       .from("dishes").select("id", { count: "exact", head: true }).eq("owner_id", user.id);
     // Same bar as AppStore.isProfileComplete — the server is the enforcer.
-    const complete = me.name.trim() !== "" && me.neighborhood.trim() !== "" &&
+    const complete = me.name.trim() !== "" &&
       /^[0-9]{5}$/.test(me.area_code) && (dishCount ?? 0) > 0;
     if (!complete) return json({ triaged: [], status: me.status, reason: "profile incomplete" });
 
@@ -89,11 +89,11 @@ Deno.serve(async (req) => {
   const results = [];
   for (const c of cases ?? []) {
     const { data: profile } = await supabase
-      .from("profiles").select("name, neighborhood, bio, dietary_tags, photo_path").eq("id", c.subject_id).single();
+      .from("profiles").select("name, bio, dietary_tags, photo_path").eq("id", c.subject_id).single();
     const { data: dishes } = await supabase
       .from("dishes").select("name, blurb, allergen_note, photo_path").eq("owner_id", c.subject_id);
 
-    const summary = `Name: ${profile?.name}. Neighborhood: ${profile?.neighborhood}. ` +
+    const summary = `Name: ${profile?.name}. ` +
       `Bio: ${profile?.bio}. Dishes: ${(dishes ?? []).map(d => `${d.name}: ${d.blurb} (${d.allergen_note})`).join("; ")}`;
     const trigger = c.trigger_kind === "report"
       ? `This profile was reported by another user for: ${c.trigger_detail}.`

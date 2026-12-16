@@ -14,7 +14,7 @@ struct ProfileSetupView: View {
 
     private var isLastStep: Bool { step == Self.stepCount - 1 }
 
-    // Required: name, neighborhood, ZIP (step 0) and one dish (last step).
+    // Required: name and ZIP (step 0) and one dish (last step).
     // Photo, bio, and tags stay optional. The last step re-checks everything
     // because page-style TabViews can be swiped straight past step 0.
     private var canAdvance: Bool {
@@ -112,14 +112,11 @@ private struct SetupBasicsStep: View {
         @Bindable var store = store
         SetupPage(emoji: "👋",
                   title: "Who's cooking?",
-                  subtitle: "Your name and neighborhood are the first things neighbors see.") {
+                  subtitle: "Your name is the first thing neighbors see; your ZIP finds them.") {
             VStack(spacing: 12) {
                 SetupField(icon: "person") {
                     TextField("Name", text: $store.me.name)
                         .textContentType(.name)
-                }
-                SetupField(icon: "mappin.and.ellipse") {
-                    TextField("Neighborhood", text: $store.me.neighborhood)
                 }
                 SetupField(icon: "number") {
                     TextField("ZIP code", text: Binding(
@@ -129,7 +126,7 @@ private struct SetupBasicsStep: View {
                     .keyboardType(.numberPad)
                     .textContentType(.postalCode)
                 }
-                Text("Use whatever neighborhood label your neighbors would recognize. Your ZIP is how we find cooks near you. It's never shown — VillageFeed never collects your precise location.")
+                Text("Your ZIP is how we find cooks near you. It's never shown — VillageFeed never collects your precise location.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 // Invite attribution (plan 12-B): tells us which loops work.

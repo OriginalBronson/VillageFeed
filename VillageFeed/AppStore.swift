@@ -41,7 +41,7 @@ final class AppStore {
     var handoffRSVPs: [HandoffRSVP] = []
 
     // Set when signed in against a configured Supabase backend; all writes
-    // flow through the outbox, and pulls replace the seeded neighborhood.
+    // flow through the outbox, and pulls replace the seeded demo world.
     @ObservationIgnored var sync: SyncBackend?
     @ObservationIgnored var messageSubscription: Task<Void, Never>?
     // The outbox (plan 08): ordered, persisted queue of pending mutations.
@@ -157,7 +157,7 @@ final class AppStore {
     // setup wizard blanks any field still carrying them so seed junk never
     // prefills — or gets pushed to — a real account.
     static let seedMeName = "You"
-    static let seedMeNeighborhood = "Maplewood"
+    static let seedMeZIP = "80302"
     static let seedMeBio = "Big-batch cook looking to eat something other than my own lasagna five nights running."
     static let seedMeTags: [DietaryTag] = [.highProtein]
     static let seedMeDish = Dish(name: "Classic Lasagna", emoji: "🍝", blurb: "Family recipe, feeds an army", portions: 8)
@@ -189,16 +189,16 @@ final class AppStore {
             let seed = AppStore.seedPeople()
             me = UserProfile(
                 name: AppStore.seedMeName,
-                neighborhood: AppStore.seedMeNeighborhood,
                 bio: AppStore.seedMeBio,
                 photo: .placeholder(emoji: "🧑‍🍳", hue: 0.58),
                 dietaryTags: AppStore.seedMeTags,
-                dishes: [AppStore.seedMeDish]
+                dishes: [AppStore.seedMeDish],
+                areaCode: AppStore.seedMeZIP
             )
             people = seed
             groups = AppStore.seedGroups(people: seed)
         } else {
-            me = UserProfile(name: "", neighborhood: "", bio: "",
+            me = UserProfile(name: "", bio: "",
                              photo: .placeholder(emoji: "🧑‍🍳", hue: 0.58))
             people = []
             groups = []
@@ -221,7 +221,7 @@ final class AppStore {
         accountID = uid
         guard me.id != uid else { persist(); return }
         let old = me.id
-        me = UserProfile(id: uid, name: me.name, neighborhood: me.neighborhood, bio: me.bio,
+        me = UserProfile(id: uid, name: me.name, bio: me.bio,
                          photo: me.photo, dietaryTags: me.dietaryTags, dishes: me.dishes,
                          likesYou: false, status: me.status)
         for i in groups.indices {
@@ -269,7 +269,6 @@ final class AppStore {
     /// is what connects you to neighbors — without it there is no app.
     static func hasBasics(_ profile: UserProfile) -> Bool {
         !profile.name.trimmingCharacters(in: .whitespaces).isEmpty
-            && !profile.neighborhood.trimmingCharacters(in: .whitespaces).isEmpty
             && isValidZIP(profile.areaCode)
     }
 
@@ -333,7 +332,7 @@ final class AppStore {
     func prepareForProfileSetup(remoteName: String?) {
         if me.name == Self.seedMeName { me.name = "" }
         if me.name.isEmpty, let remoteName, !remoteName.isEmpty { me.name = remoteName }
-        if me.neighborhood == Self.seedMeNeighborhood { me.neighborhood = "" }
+        if me.areaCode == Self.seedMeZIP { me.areaCode = nil }
         if me.bio == Self.seedMeBio { me.bio = "" }
         if me.dietaryTags == Self.seedMeTags { me.dietaryTags = [] }
         me.dishes.removeAll { $0.name == Self.seedMeDish.name && $0.blurb == Self.seedMeDish.blurb }
@@ -344,7 +343,6 @@ final class AppStore {
     /// Adopts the server copy of my profile (returning user, new device).
     private func hydrate(from remote: UserProfile) {
         me.name = remote.name
-        me.neighborhood = remote.neighborhood
         me.areaCode = remote.areaCode
         me.bio = remote.bio
         me.dietaryTags = remote.dietaryTags
@@ -401,7 +399,6 @@ final class AppStore {
     /// for review (new profiles go through moderation before Discover).
     func completeProfileSetup() {
         me.name = me.name.trimmingCharacters(in: .whitespacesAndNewlines)
-        me.neighborhood = me.neighborhood.trimmingCharacters(in: .whitespacesAndNewlines)
         me.bio = me.bio.trimmingCharacters(in: .whitespacesAndNewlines)
         profileReadiness = .ready
         submitMyProfileForReview()
@@ -414,11 +411,11 @@ final class AppStore {
         let seed = SupabaseConfig.isConfigured ? [] : AppStore.seedPeople()
         me = UserProfile(
             name: SupabaseConfig.isConfigured ? "" : AppStore.seedMeName,
-            neighborhood: SupabaseConfig.isConfigured ? "" : AppStore.seedMeNeighborhood,
             bio: "",
             photo: .placeholder(emoji: "🧑‍🍳", hue: 0.58),
             dietaryTags: [],
-            dishes: []
+            dishes: [],
+            areaCode: SupabaseConfig.isConfigured ? nil : AppStore.seedMeZIP
         )
         people = seed
         groups = seed.isEmpty ? [] : AppStore.seedGroups(people: seed)
@@ -516,9 +513,7 @@ final class AppStore {
         switch AreaProximity(mine: me.areaCode, theirs: person.areaCode) {
         case .yourArea: score += 100
         case .nearby: score += 50
-        case .fartherOut, .unknown:
-            // ZIP-less profiles fall back to the old label match.
-            if person.neighborhood == me.neighborhood { score += 40 }
+        case .fartherOut, .unknown: break
         }
         score += 2 * Set(person.dietaryTags).intersection(me.dietaryTags).count
         if person.dishes.contains(where: { $0.photo != nil }) { score += 1 }
@@ -1054,7 +1049,7 @@ final class AppStore {
 
     func summary(of person: UserProfile) -> String {
         let dishes = person.dishes.map { "\($0.name): \($0.blurb)" }.joined(separator: "; ")
-        return "Name: \(person.name). Neighborhood: \(person.neighborhood). Bio: \(person.bio). Dishes: \(dishes)"
+        return "Name: \(person.name). Bio: \(person.bio). Dishes: \(dishes)"
     }
 
     private func setStatus(_ status: ProfileStatus, for id: UUID) {
@@ -1069,59 +1064,59 @@ final class AppStore {
 
     private static func seedPeople() -> [UserProfile] {
         [
-            UserProfile(name: "Maya", neighborhood: "Maplewood", bio: "Sunday sauce specialist. My freezer is a lending library.",
+            UserProfile(name: "Maya", bio: "Sunday sauce specialist. My freezer is a lending library.",
                         photo: .placeholder(emoji: "👩🏽‍🍳", hue: 0.02),
                         dietaryTags: [.vegetarian, .nutAllergy],
                         dishes: [Dish(name: "Eggplant Parm", emoji: "🍆", blurb: "Crispy, saucy, nut-free kitchen", portions: 6),
                                  Dish(name: "Minestrone", emoji: "🥣", blurb: "Beans from scratch", portions: 8)],
-                        likesYou: true),
-            UserProfile(name: "Dario", neighborhood: "Riverside", bio: "I make more birria than one man should own.",
+                        likesYou: true, areaCode: "80302"),
+            UserProfile(name: "Dario", bio: "I make more birria than one man should own.",
                         photo: .placeholder(emoji: "🌮", hue: 0.08),
                         dietaryTags: [.glutenFree],
                         dishes: [Dish(name: "Beef Birria", emoji: "🌮", blurb: "48-hour braise, consommé included", portions: 10)],
-                        likesYou: true),
-            UserProfile(name: "Priya", neighborhood: "Old Town", bio: "Dal for days. Literally — that's the problem.",
+                        likesYou: true, areaCode: "80304"),
+            UserProfile(name: "Priya", bio: "Dal for days. Literally — that's the problem.",
                         photo: .placeholder(emoji: "🍛", hue: 0.12),
                         dietaryTags: [.vegan, .glutenFree],
                         dishes: [Dish(name: "Chana Masala", emoji: "🍛", blurb: "Medium heat, extra ginger", portions: 8),
                                  Dish(name: "Coconut Dal", emoji: "🥥", blurb: "Weeknight comfort", portions: 6)],
-                        likesYou: false),
-            UserProfile(name: "Sam", neighborhood: "Maplewood", bio: "Smoker in the backyard, brisket in my heart.",
+                        likesYou: false, areaCode: "80524"),
+            UserProfile(name: "Sam", bio: "Smoker in the backyard, brisket in my heart.",
                         photo: .placeholder(emoji: "🧔🏻", hue: 0.55),
                         dietaryTags: [.highProtein],
                         dishes: [Dish(name: "Smoked Brisket", emoji: "🍖", blurb: "14 hours over oak", portions: 12)],
-                        likesYou: true),
-            UserProfile(name: "Lena", neighborhood: "Hillcrest", bio: "Soup season is every season.",
+                        likesYou: true, areaCode: "80302"),
+            UserProfile(name: "Lena", bio: "Soup season is every season.",
                         photo: .placeholder(emoji: "👩🏼‍🦰", hue: 0.32),
                         dietaryTags: [.pescatarian, .dairyFree],
                         dishes: [Dish(name: "Salmon Chowder", emoji: "🐟", blurb: "Coconut milk base", portions: 6)],
-                        likesYou: false),
-            UserProfile(name: "Omar", neighborhood: "Riverside", bio: "My freekeh pilaf has a fan club of one (me). Help.",
+                        likesYou: false, areaCode: "80305"),
+            UserProfile(name: "Omar", bio: "My freekeh pilaf has a fan club of one (me). Help.",
                         photo: .placeholder(emoji: "👨🏽", hue: 0.45),
                         dietaryTags: [.halal, .noPork],
                         dishes: [Dish(name: "Chicken Shawarma Plate", emoji: "🍗", blurb: "Garlic sauce from scratch", portions: 8),
                                  Dish(name: "Freekeh Pilaf", emoji: "🌾", blurb: "Smoky green wheat", portions: 6)],
-                        likesYou: true),
-            UserProfile(name: "Grace", neighborhood: "Old Town", bio: "Kimchi jjigae that will fix your whole week.",
+                        likesYou: true, areaCode: "80304"),
+            UserProfile(name: "Grace", bio: "Kimchi jjigae that will fix your whole week.",
                         photo: .placeholder(emoji: "🥘", hue: 0.95),
                         dietaryTags: [.shellfishAllergy],
                         dishes: [Dish(name: "Kimchi Jjigae", emoji: "🥘", blurb: "Two-year kimchi, no shellfish", portions: 6)],
-                        likesYou: false),
-            UserProfile(name: "Tomás", neighborhood: "Hillcrest", bio: "Feijoada Fridays. Bring a container.",
+                        likesYou: false, areaCode: "80524"),
+            UserProfile(name: "Tomás", bio: "Feijoada Fridays. Bring a container.",
                         photo: .placeholder(emoji: "👨🏾‍🍳", hue: 0.68),
                         dietaryTags: [],
                         dishes: [Dish(name: "Feijoada", emoji: "🫘", blurb: "Black beans, slow and low", portions: 10)],
-                        likesYou: true),
-            UserProfile(name: "Noor", neighborhood: "Maplewood", bio: "Baker first, cook second, portion-control never.",
+                        likesYou: true, areaCode: "80305"),
+            UserProfile(name: "Noor", bio: "Baker first, cook second, portion-control never.",
                         photo: .placeholder(emoji: "🥖", hue: 0.15),
                         dietaryTags: [.vegetarian, .kosher],
                         dishes: [Dish(name: "Shakshuka Kit", emoji: "🍳", blurb: "Sauce + fresh pita", portions: 6)],
-                        likesYou: false),
-            UserProfile(name: "Felix", neighborhood: "Riverside", bio: "Ramen nerd. Tare recipes welcome.",
+                        likesYou: false, areaCode: "80302"),
+            UserProfile(name: "Felix", bio: "Ramen nerd. Tare recipes welcome.",
                         photo: .placeholder(emoji: "🍜", hue: 0.83),
                         dietaryTags: [.mildSpice],
                         dishes: [Dish(name: "Shoyu Ramen Kit", emoji: "🍜", blurb: "Broth, tare, noodles — assemble fresh", portions: 4)],
-                        likesYou: true)
+                        likesYou: true, areaCode: "80304")
         ]
     }
 

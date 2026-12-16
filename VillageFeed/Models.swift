@@ -54,7 +54,6 @@ enum ProfileStatus: String, Equatable, Codable {
 struct UserProfile: Identifiable, Equatable, Codable {
     let id: UUID
     var name: String
-    var neighborhood: String
     var bio: String
     var photo: Photo
     var dietaryTags: [DietaryTag]
@@ -70,13 +69,12 @@ struct UserProfile: Identifiable, Equatable, Codable {
     var tradesCount: Int?
     var memberSince: Date?
 
-    init(id: UUID = UUID(), name: String, neighborhood: String, bio: String,
+    init(id: UUID = UUID(), name: String, bio: String,
          photo: Photo, dietaryTags: [DietaryTag] = [], dishes: [Dish] = [],
          likesYou: Bool = false, status: ProfileStatus = .active, areaCode: String? = nil,
          tradesCount: Int? = nil, memberSince: Date? = nil) {
         self.id = id
         self.name = name
-        self.neighborhood = neighborhood
         self.bio = bio
         self.photo = photo
         self.dietaryTags = dietaryTags

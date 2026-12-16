@@ -333,9 +333,11 @@ struct PersonDetailSheet: View {
                 HStack {
                     Text(person.name).font(.largeTitle.bold())
                     Spacer()
-                    Label(person.neighborhood, systemImage: "mappin.and.ellipse")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
+                    if let proximity = AreaProximity(mine: store.me.areaCode, theirs: person.areaCode).label {
+                        Label(proximity, systemImage: "mappin.and.ellipse")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                    }
                 }
 
                 if (person.tradesCount ?? 0) > 0 || person.memberSince != nil {
@@ -439,7 +441,7 @@ struct DeckFilterSheet: View {
 }
 
 /// Inspect a group before joining (plan 03-D4): members, their dishes, and
-/// the neighborhood spread — so a right-swipe is an informed choice.
+/// how near they are — so a right-swipe is an informed choice.
 struct GroupDetailSheet: View {
     @Environment(AppStore.self) private var store
     let group: MealGroup
@@ -459,10 +461,14 @@ struct GroupDetailSheet: View {
                 Text(group.name).font(.largeTitle.bold())
 
                 let members = store.members(of: group)
-                let neighborhoods = Set(members.map(\.neighborhood)).sorted()
-                Label(neighborhoods.joined(separator: " · "), systemImage: "mappin.and.ellipse")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
+                let spread = Set(members.compactMap {
+                    AreaProximity(mine: store.me.areaCode, theirs: $0.areaCode).label
+                }).sorted()
+                if !spread.isEmpty {
+                    Label(spread.joined(separator: " · "), systemImage: "mappin.and.ellipse")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
 
                 VStack(alignment: .leading, spacing: 10) {
                     Text("Who's at the table").font(.headline)

@@ -3,10 +3,11 @@ import CryptoKit
 import Supabase
 
 // Row DTOs mirror supabase/migrations/0001_init.sql column names exactly.
+// ponytail: profiles.neighborhood is unused since 2026-12; drop the column (and its
+// entry in the 0019 trigger) once no installed build still reads it.
 struct ProfileRow: Codable, Equatable {
     var id: UUID
     var name: String
-    var neighborhood: String
     var bio: String
     var dietary_tags: [String]
     var status: String
@@ -16,12 +17,11 @@ struct ProfileRow: Codable, Equatable {
     // Tenure signal (plan 10); optional for select lists that omit it.
     var created_at: Date?
 
-    init(id: UUID, name: String, neighborhood: String, bio: String,
+    init(id: UUID, name: String, bio: String,
          dietary_tags: [String], status: String, photo_path: String?,
          area_code: String? = nil, created_at: Date? = nil) {
         self.id = id
         self.name = name
-        self.neighborhood = neighborhood
         self.bio = bio
         self.dietary_tags = dietary_tags
         self.status = status
@@ -173,7 +173,6 @@ extension UserProfile {
         self.init(
             id: row.id,
             name: row.name,
-            neighborhood: row.neighborhood,
             bio: row.bio,
             photo: photoURL.map(Photo.remote)
                 ?? .placeholder(emoji: "🧑‍🍳", hue: Double(abs(row.id.hashValue % 100)) / 100.0),
@@ -227,7 +226,7 @@ final class SyncService: SyncBackend {
     func pull(near areaCode: String?) async throws -> RemoteSnapshot {
         let profiles: [ProfileRow]
         var query = client.from("profiles")
-            .select("id,name,neighborhood,bio,dietary_tags,status,photo_path,area_code,created_at")
+            .select("id,name,bio,dietary_tags,status,photo_path,area_code,created_at")
             .neq("id", value: userID)
         // Your area = your ZIP's 3-digit prefix (the USPS sectional center),
         // so the 500-row cap is spent on neighbors, not the whole country.
@@ -248,7 +247,7 @@ final class SyncService: SyncBackend {
         } else {
             // Pre-0010 schema fallback.
             profiles = try await client.from("profiles")
-                .select("id,name,neighborhood,bio,dietary_tags,status,photo_path")
+                .select("id,name,bio,dietary_tags,status,photo_path")
                 .neq("id", value: userID)
                 .execute().value
         }
@@ -392,14 +391,14 @@ final class SyncService: SyncBackend {
         do {
             let row: ProfileRow
             if let withArea: ProfileRow = try? await client.from("profiles")
-                .select("id,name,neighborhood,bio,dietary_tags,status,photo_path,area_code")
+                .select("id,name,bio,dietary_tags,status,photo_path,area_code")
                 .eq("id", value: userID)
                 .single()
                 .execute().value {
                 row = withArea
             } else {
                 row = try await client.from("profiles")
-                    .select("id,name,neighborhood,bio,dietary_tags,status,photo_path")
+                    .select("id,name,bio,dietary_tags,status,photo_path")
                     .eq("id", value: userID)
                     .single()
                     .execute().value
@@ -427,7 +426,6 @@ final class SyncService: SyncBackend {
     // upload succeeded — hydrated .remote photos survive re-pushes.
     private struct ProfileUpdate: Encodable {
         var name: String
-        var neighborhood: String
         var bio: String
         var dietary_tags: [String]
         var photo_path: String?
@@ -478,7 +476,7 @@ final class SyncService: SyncBackend {
             }
         }
         try await client.from("profiles")
-                .update(ProfileUpdate(name: me.name, neighborhood: me.neighborhood,
+                .update(ProfileUpdate(name: me.name,
                                       bio: me.bio, dietary_tags: me.dietaryTags.map(\.rawValue),
                                       photo_path: photoPath,
                                       tos_version: LegalDocs.acceptedVersion,

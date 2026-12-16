@@ -24,11 +24,8 @@ struct PersonCard: View {
                     Text(person.name).font(.title2.bold())
                     Spacer()
                     VStack(alignment: .trailing, spacing: 3) {
-                        Label(person.neighborhood, systemImage: "mappin.and.ellipse")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                        // Honest relative distance from coarse ZIPs (plan 06-B)
-                        // — a stranger's typed label alone can't tell you that.
+                        // Honest relative distance from coarse ZIPs (plan 06-B);
+                        // the ZIP itself is never shown.
                         if let proximity = AreaProximity(mine: store.me.areaCode,
                                                         theirs: person.areaCode).label {
                             Text(proximity)
@@ -109,7 +106,10 @@ struct PersonCard: View {
     }
 
     private var accessibilitySummary: String {
-        var parts = ["\(person.name), \(person.neighborhood)."]
+        var parts = ["\(person.name)."]
+        if let proximity = AreaProximity(mine: store.me.areaCode, theirs: person.areaCode).label {
+            parts.append("In \(proximity).")
+        }
         if !person.bio.isEmpty { parts.append(person.bio) }
         if !person.dishes.isEmpty {
             parts.append("Offering " + person.dishes.prefix(2)
