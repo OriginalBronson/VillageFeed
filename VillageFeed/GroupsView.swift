@@ -6,6 +6,7 @@ struct GroupsView: View {
     // chat (plan 04 deep links).
     @State private var path: [UUID] = []
     @State private var unmatching: UserProfile?
+    @State private var leaving: MealGroup?
     private var push = PushManager.shared
 
     var body: some View {
@@ -73,6 +74,11 @@ struct GroupsView: View {
                                         }
                                     }
                                     .badge(unread)
+                                    .contextMenu {
+                                        Button("Leave group", systemImage: "rectangle.portrait.and.arrow.right", role: .destructive) {
+                                            leaving = group
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -96,6 +102,18 @@ struct GroupsView: View {
                 Button("Cancel", role: .cancel) { unmatching = nil }
             } message: {
                 Text("You'll stop seeing each other in Matches. Neither of you is notified, and they won't reappear in Discover.")
+            }
+            .confirmationDialog("Leave \(leaving?.name ?? "")?",
+                                isPresented: Binding(get: { leaving != nil },
+                                                     set: { if !$0 { leaving = nil } }),
+                                titleVisibility: .visible) {
+                Button("Leave", role: .destructive) {
+                    if let group = leaving { store.leave(group) }
+                    leaving = nil
+                }
+                Button("Cancel", role: .cancel) { leaving = nil }
+            } message: {
+                Text("You'll stop seeing this group's table talk and weekly trades.")
             }
         }
         .onChange(of: push.pendingRoute) { consumeGroupRoute() }
