@@ -6,8 +6,11 @@
 // Secrets: supabase secrets set ANTHROPIC_API_KEY=sk-ant-...
 // Invoke:  service role: POST { "case_id": "<uuid>" }, or {} for the whole queue.
 //          signed-in user: POST {} — triages the caller's own open content
-//          case (opened by the 0019 edit triggers). The app calls this after
+//          case (opened by the 0020 draft trigger). The app calls this after
 //          every profile save.
+// Content: edits live in profile_drafts until approved (0020); approval
+//          publishes exactly the reviewed draft via apply_profile_draft, so
+//          neighbors only ever see approved content.
 // Auth:    service role key, or a user JWT (which can only ever review itself).
 
 import { createClient } from "jsr:@supabase/supabase-js@2";
@@ -59,19 +62,26 @@ Deno.serve(async (req) => {
 
     const { data: me } = await supabase
       .from("profiles").select("status, name, area_code").eq("id", user.id).single();
+    const { data: draft } = await supabase
+      .from("profile_drafts").select("name, dishes").eq("id", user.id).maybeSingle();
     // Non-error replies for "nothing to do": the app's outbox retries on
-    // errors, and a permanent no-op must not wedge it.
-    if (me?.status !== "pendingReview") return json({ triaged: [], status: me?.status ?? null });
-    const { count: dishCount } = await supabase
+    // errors, and a permanent no-op must not wedge it. Work exists for a
+    // never-approved profile, or any profile with an unpublished draft.
+    if (!me || me.status === "frozen" || me.status === "banned" ||
+        (me.status !== "pendingReview" && !draft)) {
+      return json({ triaged: [], status: me?.status ?? null });
+    }
+    const { count: publishedDishes } = await supabase
       .from("dishes").select("id", { count: "exact", head: true }).eq("owner_id", user.id);
     // Same bar as AppStore.isProfileComplete — the server is the enforcer.
-    const complete = me.name.trim() !== "" &&
-      /^[0-9]{5}$/.test(me.area_code) && (dishCount ?? 0) > 0;
+    const name = draft?.name ?? me.name;
+    const dishCount = draft ? (draft.dishes as unknown[]).length : (publishedDishes ?? 0);
+    const complete = name.trim() !== "" && /^[0-9]{5}$/.test(me.area_code) && dishCount > 0;
     if (!complete) return json({ triaged: [], status: me.status, reason: "profile incomplete" });
 
-    // Cases are opened by the database on every content change (0019); this
-    // only backfills a profile that predates those triggers. Repeat calls
-    // just retry a case the AI hasn't judged yet (e.g. the API was down).
+    // The draft trigger opens a case on every content change (0020); this
+    // only backfills a profile that predates it. Repeat calls just retry a
+    // case the AI hasn't judged yet (e.g. the API was down).
     // ponytail: check-then-insert can race into a duplicate case; harmless, the extra one is triaged too.
     const { data: existing } = await supabase.from("review_cases").select("id")
       .eq("subject_id", user.id).neq("trigger_kind", "report").limit(1);
@@ -88,10 +98,18 @@ Deno.serve(async (req) => {
 
   const results = [];
   for (const c of cases ?? []) {
-    const { data: profile } = await supabase
-      .from("profiles").select("name, bio, dietary_tags, photo_path").eq("id", c.subject_id).single();
-    const { data: dishes } = await supabase
+    // Reports judge what neighbors saw (published); content cases judge the
+    // draft when there is one, else a never-approved profile's rows.
+    const { data: published } = await supabase
+      .from("profiles").select("name, bio, photo_path").eq("id", c.subject_id).single();
+    const { data: publishedDishes } = await supabase
       .from("dishes").select("name, blurb, allergen_note, photo_path").eq("owner_id", c.subject_id);
+    const { data: draft } = c.trigger_kind === "report" ? { data: null } : await supabase
+      .from("profile_drafts").select("name, bio, photo_path, dishes, updated_at")
+      .eq("id", c.subject_id).maybeSingle();
+    type DishContent = { name: string; blurb: string; allergen_note: string; photo_path: string | null };
+    const profile = draft ?? published;
+    const dishes: DishContent[] = draft ? (draft.dishes as DishContent[]) : (publishedDishes ?? []);
 
     const summary = `Name: ${profile?.name}. ` +
       `Bio: ${profile?.bio}. Dishes: ${(dishes ?? []).map(d => `${d.name}: ${d.blurb} (${d.allergen_note})`).join("; ")}`;
@@ -164,7 +182,7 @@ Deno.serve(async (req) => {
 
     const autoResolve = verdict === "approve";
     // Only a still-open case may record a verdict: if the user edited while
-    // the AI was thinking, 0019 superseded this case and the approval would
+    // the AI was thinking, the draft trigger superseded this case and the approval would
     // be for content that no longer exists.
     const { data: claimed } = await supabase.from("review_cases").update({
       ai_verdict: verdict,
@@ -176,7 +194,20 @@ Deno.serve(async (req) => {
     const { count: stillOpen } = await supabase.from("review_cases")
       .select("id", { count: "exact", head: true })
       .eq("subject_id", c.subject_id).eq("resolved", false);
-    if (autoResolve && claimed?.length && !stillOpen) {
+    // Publish exactly the draft that was reviewed. False if it changed
+    // since — its own newer case will be reviewed instead.
+    let published_ok = !draft;
+    if (autoResolve && claimed?.length && draft) {
+      const { data: applied } = await supabase.rpc("apply_profile_draft",
+        { subject: c.subject_id, reviewed_at: draft.updated_at });
+      published_ok = applied === true;
+    } else if (!autoResolve && claimed?.length && draft) {
+      // Old version stays up; tell the owner why their edit isn't live.
+      await supabase.from("profile_drafts")
+        .update({ review_state: verdict === "reject" ? "rejected" : "escalated" })
+        .eq("id", c.subject_id).eq("updated_at", draft.updated_at);
+    }
+    if (autoResolve && claimed?.length && published_ok && !stillOpen) {
       // A content approval never unfreezes; only a report case's approval does.
       let activate = supabase.from("profiles").update({ status: "active" })
         .eq("id", c.subject_id).neq("status", "banned");

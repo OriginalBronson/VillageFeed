@@ -133,8 +133,18 @@ struct ProfileView: View {
                         Text("Your profile is in review — usually under a minute. You'll appear in Discover as soon as it's approved.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
+                    } else if store.me.pendingEdit == .inReview {
+                        Text("Your latest changes are in review — usually under a minute. Neighbors see your previous version until then.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    } else if store.me.pendingEdit == .rejected || store.me.pendingEdit == .escalated {
+                        Text(store.me.pendingEdit == .rejected
+                             ? "Your latest changes weren't approved, so neighbors still see your previous version. Edit them to try again."
+                             : "Your latest changes need a closer look from our team. Neighbors see your previous version meanwhile.")
+                            .font(.caption)
+                            .foregroundStyle(.orange)
                     } else {
-                        Text("Changes to your name, bio, photos, or dishes are reviewed before neighbors see them; you're hidden from Discover until then.")
+                        Text("Changes to your name, bio, photos, or dishes are reviewed before neighbors see them. Your current version stays up meanwhile.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }

@@ -51,6 +51,10 @@ enum ProfileStatus: String, Equatable, Codable {
     case banned
 }
 
+enum PendingEdit: String, Codable {
+    case inReview = "pending", rejected, escalated
+}
+
 struct UserProfile: Identifiable, Equatable, Codable {
     let id: UUID
     var name: String
@@ -68,6 +72,9 @@ struct UserProfile: Identifiable, Equatable, Codable {
     // never client-writable; optional for old snapshots.
     var tradesCount: Int?
     var memberSince: Date?
+    // Owner-only: an edit waiting in profile_drafts (0020). Neighbors keep
+    // seeing the published version meanwhile. nil = nothing unpublished.
+    var pendingEdit: PendingEdit? = nil
 
     init(id: UUID = UUID(), name: String, bio: String,
          photo: Photo, dietaryTags: [DietaryTag] = [], dishes: [Dish] = [],

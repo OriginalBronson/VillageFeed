@@ -9,7 +9,7 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 
-select plan(12);
+select plan(20);
 
 -- ---------- Seed users ----------
 insert into auth.users (id, email) values
@@ -123,6 +123,45 @@ select lives_ok(
   $$ update public.profiles set tos_version = '1.0-draft', tos_accepted_at = now()
      where id = '00000000-0000-0000-0000-00000000000a' $$,
   'users can record their own ToS acceptance');
+
+-- ---------- Drafts: approved content stays up during review (0020) ----------
+-- Still impersonating A (active, published name 'A', bio '').
+select throws_ok(
+  $$ update public.profiles set bio = 'unreviewed'
+     where id = '00000000-0000-0000-0000-00000000000a' $$,
+  '42501', null, 'published bio cannot be written directly');
+select throws_ok(
+  $$ insert into public.dishes (owner_id, name)
+     values ('00000000-0000-0000-0000-00000000000a', 'Mystery stew') $$,
+  '42501', null, 'published dishes cannot be written directly');
+select lives_ok(
+  $$ insert into public.profile_drafts (id, name, bio)
+     values ('00000000-0000-0000-0000-00000000000a', 'A', 'new bio') $$,
+  'owners can save an edit as a draft');
+
+select set_config('role', 'none', true);
+select is(
+  (select status || '/' || bio from public.profiles
+   where id = '00000000-0000-0000-0000-00000000000a'),
+  'active/', 'an edit keeps the approved version up, unchanged');
+select is(
+  (select count(*)::int from public.review_cases
+   where subject_id = '00000000-0000-0000-0000-00000000000a'
+     and trigger_kind = 'edit' and not resolved),
+  1, 'an edit opens one review case');
+select is(
+  public.apply_profile_draft('00000000-0000-0000-0000-00000000000a', '2000-01-01'),
+  false, 'a stale review cannot publish the current draft');
+select is(
+  public.apply_profile_draft('00000000-0000-0000-0000-00000000000a',
+    (select updated_at from public.profile_drafts
+     where id = '00000000-0000-0000-0000-00000000000a')),
+  true, 'approval publishes the reviewed draft');
+select is(
+  (select bio from public.profiles where id = '00000000-0000-0000-0000-00000000000a')
+    || '/' || (select count(*) from public.profile_drafts
+               where id = '00000000-0000-0000-0000-00000000000a'),
+  'new bio/0', 'published content updated and the draft cleared');
 
 select * from finish();
 rollback;

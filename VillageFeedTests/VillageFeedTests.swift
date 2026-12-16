@@ -811,6 +811,14 @@ struct VillageFeedTests {
         #expect(backend.performed.last == .requestReview) // every save asks for a verdict
     }
 
+    @Test func draftSendsRemovedPhotoAsExplicitNull() throws {
+        // Omitting photo_path would keep the old photo on upsert; a removed
+        // photo has to be sent as null.
+        let draft = SyncService.DraftWrite(id: UUID(), name: "Ana", bio: "", photo_path: nil, dishes: [])
+        let json = String(decoding: try JSONEncoder().encode(draft), as: UTF8.self)
+        #expect(json.contains("\"photo_path\":null"))
+    }
+
     @Test func photoPathsChangeExactlyWhenTheImageDoes() {
         // 0019 re-reviews on photo_path change, so the path must track content.
         let a = Data("image-a".utf8), b = Data("image-b".utf8)

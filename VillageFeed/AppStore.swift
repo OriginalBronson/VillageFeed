@@ -78,8 +78,10 @@ final class AppStore {
             pullFailed = false
             // Status is server-owned and can change either way (an edit
             // re-opens review, a verdict lands), so mirror it every refresh.
-            if let mine = await sync.fetchMyProfile(), mine.status != me.status {
+            if let mine = await sync.fetchMyProfile(),
+               mine.status != me.status || mine.pendingEdit != me.pendingEdit {
                 me.status = mine.status
+                me.pendingEdit = mine.pendingEdit
                 persist()
             }
         } catch {
@@ -349,6 +351,7 @@ final class AppStore {
         // Moderation status is server-owned: only the server decides who is
         // visible, so the local copy just mirrors it.
         me.status = remote.status
+        me.pendingEdit = remote.pendingEdit
         if case .remote = remote.photo {
             me.photo = remote.photo
         }

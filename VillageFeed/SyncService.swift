@@ -389,7 +389,7 @@ final class SyncService: SyncBackend {
     /// nil on any failure so callers can fall back to local state.
     func fetchMyProfile() async -> UserProfile? {
         do {
-            let row: ProfileRow
+            var row: ProfileRow
             if let withArea: ProfileRow = try? await client.from("profiles")
                 .select("id,name,bio,dietary_tags,status,photo_path,area_code")
                 .eq("id", value: userID)
@@ -403,16 +403,33 @@ final class SyncService: SyncBackend {
                     .single()
                     .execute().value
             }
-            let dishes: [DishRow] = try await client.from("dishes")
+            var dishes: [DishRow] = try await client.from("dishes")
                 .select("id,owner_id,name,emoji,blurb,portions,allergen_note,photo_path")
                 .eq("owner_id", value: userID)
                 .execute().value
+            // My unpublished edit wins locally: I see what I wrote, neighbors
+            // see the approved version. A failed read throws (not "no draft"),
+            // so a blip can't make the app re-save the published version over
+            // a pending edit.
+            let drafts: [DraftRead] = try await client.from("profile_drafts")
+                .select("name,bio,photo_path,dishes,review_state")
+                .eq("id", value: userID)
+                .limit(1)
+                .execute().value
+            if let draft = drafts.first {
+                row.name = draft.name
+                row.bio = draft.bio
+                row.photo_path = draft.photo_path
+                dishes = draft.dishes
+            }
             let dishPhotoURLs: [UUID: URL] = dishes.reduce(into: [:]) { acc, dish in
                 if let url = publicPhotoURL(dish.photo_path) { acc[dish.id] = url }
             }
-            return UserProfile(row: row, dishes: dishes,
-                               photoURL: publicPhotoURL(row.photo_path),
-                               dishPhotoURLs: dishPhotoURLs)
+            var profile = UserProfile(row: row, dishes: dishes,
+                                      photoURL: publicPhotoURL(row.photo_path),
+                                      dishPhotoURLs: dishPhotoURLs)
+            profile.pendingEdit = drafts.first.flatMap { PendingEdit(rawValue: $0.review_state) }
+            return profile
         } catch {
             log(error)
             return nil
@@ -424,11 +441,10 @@ final class SyncService: SyncBackend {
     // A nil photo_path is omitted from the payload (synthesized Codable uses
     // encodeIfPresent), so the server keeps the stored photo unless a new
     // upload succeeded — hydrated .remote photos survive re-pushes.
+    /// Non-moderated profile columns, written directly. Moderated content
+    /// (name, bio, photos, dishes) goes to profile_drafts instead (0020).
     private struct ProfileUpdate: Encodable {
-        var name: String
-        var bio: String
         var dietary_tags: [String]
-        var photo_path: String?
         // ToS acceptance record (plan 09-C); omitted when never accepted.
         var tos_version: String?
         var tos_accepted_at: Date?
@@ -460,71 +476,80 @@ final class SyncService: SyncBackend {
         SHA256.hash(data: data).prefix(8).map { String(format: "%02x", $0) }.joined()
     }
 
-    func pushProfile(_ me: UserProfile) async throws {
-        var photoPath: String?
-        if case .data(let imageData) = me.photo {
-            let path = "\(userID.uuidString.lowercased())/profile-\(Self.contentHash(imageData)).jpg"
-            do {
-                try await client.storage.from("photos").upload(
-                    path,
-                    data: imageData,
-                    options: FileOptions(cacheControl: "3600", contentType: "image/jpeg", upsert: true)
-                )
-                photoPath = path
-            } catch {
-                log(error) // profile text still syncs without the photo
-            }
+    private struct DraftRead: Decodable {
+        var name: String
+        var bio: String
+        var photo_path: String?
+        var dishes: [DishRow]
+        var review_state: String
+    }
+
+    /// The owner's unpublished edit (0020). Encoded by hand so a removed
+    /// photo is sent as null, not omitted (omitted = keep the old one).
+    struct DraftWrite: Encodable {
+        var id: UUID
+        var name: String
+        var bio: String
+        var photo_path: String?
+        var dishes: [DishRow]
+
+        enum CodingKeys: String, CodingKey { case id, name, bio, photo_path, dishes }
+        func encode(to encoder: Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(id, forKey: .id)
+            try c.encode(name, forKey: .name)
+            try c.encode(bio, forKey: .bio)
+            try c.encode(photo_path, forKey: .photo_path)
+            try c.encode(dishes, forKey: .dishes)
         }
+    }
+
+    /// Storage path for a photo as it should appear in the draft: uploaded
+    /// (content-hashed) for new image data, kept for an already-stored one.
+    private func draftPhotoPath(_ photo: Photo?, name: String) async throws -> String? {
+        switch photo {
+        case .data(let imageData)?:
+            let path = "\(userID.uuidString.lowercased())/\(name)-\(Self.contentHash(imageData)).jpg"
+            try await client.storage.from("photos").upload(
+                path, data: imageData,
+                options: FileOptions(cacheControl: "3600", contentType: "image/jpeg", upsert: true)
+            )
+            return path
+        case .remote(let url)?:
+            return Self.storagePath(fromPublicURL: url)
+        default:
+            return nil
+        }
+    }
+
+    func pushProfile(_ me: UserProfile) async throws {
         try await client.from("profiles")
-                .update(ProfileUpdate(name: me.name,
-                                      bio: me.bio, dietary_tags: me.dietaryTags.map(\.rawValue),
-                                      photo_path: photoPath,
-                                      tos_version: LegalDocs.acceptedVersion,
-                                      tos_accepted_at: LegalDocs.acceptedAt,
-                                      area_code: me.areaCode,
-                                      referred_by: {
-                                          let code = UserDefaults.standard.string(forKey: "referredBy") ?? ""
-                                          return code.isEmpty ? nil : code
-                                      }()))
-                .eq("id", value: userID)
-                .execute()
-            var dishRows: [DishRow] = []
-            for dish in me.dishes {
-                var dishPhotoPath: String?
-                switch dish.photo {
-                case .data(let imageData)?:
-                    let path = "\(userID.uuidString.lowercased())/dish-\(dish.id.uuidString.lowercased())-\(Self.contentHash(imageData)).jpg"
-                    do {
-                        try await client.storage.from("photos").upload(
-                            path, data: imageData,
-                            options: FileOptions(cacheControl: "3600", contentType: "image/jpeg", upsert: true)
-                        )
-                        dishPhotoPath = path
-                    } catch {
-                        log(error)
-                    }
-                case .remote(let url)?:
-                    dishPhotoPath = Self.storagePath(fromPublicURL: url)
-                default:
-                    break
-                }
-                dishRows.append(DishRow(id: dish.id, owner_id: userID, name: dish.name,
-                                        emoji: dish.emoji, blurb: dish.blurb, portions: dish.portions,
-                                        allergen_note: dish.allergenNote, photo_path: dishPhotoPath))
-            }
-            // Upsert-then-prune instead of delete-then-insert: a network drop
-            // mid-push can only leave stale extras behind (cleaned up by the
-            // next push), never wipe the account's dishes (bug 08-B2).
-            if !dishRows.isEmpty {
-                try await client.from("dishes").upsert(dishRows).execute()
-                let keptIDs = dishRows.map { $0.id.uuidString.lowercased() }.joined(separator: ",")
-                try await client.from("dishes").delete()
-                    .eq("owner_id", value: userID)
-                    .not("id", operator: .in, value: "(\(keptIDs))")
-                    .execute()
-            } else {
-                try await client.from("dishes").delete().eq("owner_id", value: userID).execute()
-            }
+            .update(ProfileUpdate(dietary_tags: me.dietaryTags.map(\.rawValue),
+                                  tos_version: LegalDocs.acceptedVersion,
+                                  tos_accepted_at: LegalDocs.acceptedAt,
+                                  area_code: me.areaCode,
+                                  referred_by: {
+                                      let code = UserDefaults.standard.string(forKey: "referredBy") ?? ""
+                                      return code.isEmpty ? nil : code
+                                  }()))
+            .eq("id", value: userID)
+            .execute()
+        // Moderated content: written as a draft that stays private until
+        // approved. If it matches what's already published, the server drops
+        // it (a plain re-save is not an edit). An upload failure throws, so
+        // the op retries rather than publishing a draft without its photo.
+        var dishRows: [DishRow] = []
+        for dish in me.dishes {
+            dishRows.append(DishRow(
+                id: dish.id, owner_id: userID, name: dish.name, emoji: dish.emoji,
+                blurb: dish.blurb, portions: dish.portions, allergen_note: dish.allergenNote,
+                photo_path: try await draftPhotoPath(dish.photo, name: "dish-\(dish.id.uuidString.lowercased())")))
+        }
+        try await client.from("profile_drafts")
+            .upsert(DraftWrite(id: userID, name: me.name, bio: me.bio,
+                               photo_path: try await draftPhotoPath(me.photo, name: "profile"),
+                               dishes: dishRows))
+            .execute()
     }
 
     /// Records the swipe; for right-swipes on people, returns true when the
