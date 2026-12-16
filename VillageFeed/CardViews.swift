@@ -6,7 +6,6 @@ struct CardView: View {
     var body: some View {
         switch card {
         case .person(let person): PersonCard(person: person)
-        case .group(let group): GroupCard(group: group)
         }
     }
 }
@@ -116,54 +115,6 @@ struct PersonCard: View {
             parts.append(PillRow.summary(person, viewer: store.me))
         }
         return parts.joined(separator: " ")
-    }
-}
-
-struct GroupCard: View {
-    @Environment(AppStore.self) private var store
-    let group: MealGroup
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            ZStack {
-                LinearGradient(colors: [Color(hue: 0.3, saturation: 0.4, brightness: 0.9),
-                                        Color(hue: 0.42, saturation: 0.5, brightness: 0.7)],
-                               startPoint: .topLeading, endPoint: .bottomTrailing)
-                Text(group.emoji).font(.system(size: 100))
-            }
-            .frame(height: 280)
-
-            VStack(alignment: .leading, spacing: 10) {
-                HStack {
-                    Text(group.name).font(.title2.bold())
-                    Spacer()
-                    Text("GROUP")
-                        .font(.caption2.bold())
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 4)
-                        .background(Capsule().fill(.green.opacity(0.2)))
-                        .foregroundStyle(.green)
-                }
-
-                Text("\(group.memberIDs.count) members · looking for cooks")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-
-                let names = store.members(of: group).map(\.name).joined(separator: ", ")
-                Text(names)
-                    .font(.subheadline)
-                    .lineLimit(1)
-
-                Text("Swipe right to join and trade a portion of your dish each week.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-            .padding(16)
-        }
-        .background(RoundedRectangle(cornerRadius: 24).fill(.background).shadow(radius: 8, y: 4))
-        .clipShape(RoundedRectangle(cornerRadius: 24))
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Supper group \(group.name), \(group.memberIDs.count) members, looking for cooks. Members: \(store.members(of: group).map(\.name).joined(separator: ", ")). Swipe right to join.")
     }
 }
 

@@ -7,6 +7,8 @@ import Foundation
 /// client-generated UUIDs), so retries are safe.
 enum PendingOp: Codable, Equatable {
     case swipe(targetID: UUID, kind: String, liked: Bool)
+    // Retired with group cards / merging; still decodable so an outbox
+    // persisted by an older build loads. Performed as no-ops.
     case joinGroup(UUID)
     case leaveGroup(UUID)
     case createGroup(MealGroup)
@@ -21,6 +23,7 @@ enum PendingOp: Codable, Equatable {
     case deleteSwipe(UUID)
     case report(subjectID: UUID, reason: ReportReason, detail: String?)
     case pushProfile(UserProfile)
+    case addMember(groupID: UUID, memberID: UUID)
     case requestReview
     case upsertPledge(WeekPledge)
     case deletePledge(groupID: UUID, weekStart: String)

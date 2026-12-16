@@ -5,7 +5,6 @@ import Observation
 enum SwipeOutcome: Equatable {
     case none
     case matched(UserProfile)
-    case joinedGroup(MealGroup)
 }
 
 // Signed-in accounts don't enter the app until "me" is presentable: fresh
@@ -537,7 +536,6 @@ final class AppStore {
             .sorted { (deckScore($0.element), $1.offset) > (deckScore($1.element), $0.offset) }
             .map(\.element)
         deck = ranked.map { .person($0) }
-            + groups.filter { $0.seekingMembers && !hidden.contains($0.id) && !$0.memberIDs.contains(me.id) }.map { .group($0) }
     }
 
     // MARK: - Undo
@@ -608,34 +606,7 @@ final class AppStore {
             guard liked, person.likesYou else { return .none }
             matchedIDs.append(person.id)
             return .matched(person)
-        case .group(let group):
-            if liked { return join(group) }
-            // Record the pass server-side, or a passed group reappears out of the
-            // next pull's swipedIDs on this or another device. Queue it if offline.
-            if let sync {
-                do { _ = try await sync.recordSwipe(targetID: card.id, kind: "group", liked: false) }
-                catch { enqueue(.swipe(targetID: card.id, kind: "group", liked: false)) }
-            }
-            return .none
         }
-    }
-
-    @discardableResult
-    func join(_ group: MealGroup) -> SwipeOutcome {
-        guard let idx = groups.firstIndex(where: { $0.id == group.id }) else { return .none }
-        let alreadyMember = groups[idx].memberIDs.contains(me.id)
-        if !alreadyMember {
-            groups[idx].memberIDs.append(me.id)
-        }
-        deck.removeAll { $0.id == group.id }
-        enqueue(.swipe(targetID: group.id, kind: "group", liked: true))
-        enqueue(.joinGroup(group.id))
-        persist()
-        if !alreadyMember {
-            // Joined/left events land in the chat as system captions (plan 07-§4).
-            sendMessage("\(me.name) joined the table", in: groups[idx], isSystem: true)
-        }
-        return .joinedGroup(groups[idx])
     }
 
     // MARK: - Groups
@@ -645,22 +616,29 @@ final class AppStore {
         let group = MealGroup(name: name, emoji: emoji, memberIDs: [me.id, person.id])
         groups.append(group)
         enqueue(.createGroup(group))
+        // Creating only makes me a member server-side; my match is added
+        // like anyone else (before this, they never saw the group).
+        enqueue(.addMember(groupID: group.id, memberID: person.id))
         persist()
         return group
     }
 
-    @discardableResult
-    func merge(_ a: MealGroup, into b: MealGroup) -> MealGroup? {
-        guard let bIdx = groups.firstIndex(where: { $0.id == b.id }),
-              groups.contains(where: { $0.id == a.id }) else { return nil }
-        enqueue(.mergeGroups(source: a.id, dest: b.id))
-        for member in a.memberIDs where !groups[bIdx].memberIDs.contains(member) {
-            groups[bIdx].memberIDs.append(member)
-        }
-        groups.removeAll { $0.id == a.id }
-        deck.removeAll { $0.id == a.id }
+    /// Your matches who aren't in this group yet: the only people you can
+    /// add (enforced server-side by add_group_member).
+    func addableMatches(for group: MealGroup) -> [UserProfile] {
+        matches.filter { !group.memberIDs.contains($0.id) }
+    }
+
+    /// Groups grow by adding people you've matched with, like adding someone
+    /// to a group chat. They can leave anytime.
+    func addMember(_ person: UserProfile, to group: MealGroup) {
+        guard let idx = groups.firstIndex(where: { $0.id == group.id }),
+              groups[idx].memberIDs.contains(me.id),
+              !groups[idx].memberIDs.contains(person.id) else { return }
+        groups[idx].memberIDs.append(person.id)
+        enqueue(.addMember(groupID: group.id, memberID: person.id))
+        sendMessage("\(me.name) added \(person.name) to the table", in: groups[idx], isSystem: true)
         persist()
-        return groups[bIdx]
     }
 
     // MARK: - Chat
@@ -962,16 +940,13 @@ final class AppStore {
     }
 
     /// Renames a group / updates its emoji (plan 03-G4) and syncs the change.
-    func updateGroupSettings(_ groupID: UUID, name: String? = nil, emoji: String? = nil,
-                             seekingMembers: Bool? = nil, openToMerge: Bool? = nil) {
+    func updateGroupSettings(_ groupID: UUID, name: String? = nil, emoji: String? = nil) {
         guard let idx = groups.firstIndex(where: { $0.id == groupID }),
               groups[idx].memberIDs.contains(me.id) else { return }
         if let name, !name.trimmingCharacters(in: .whitespaces).isEmpty {
             groups[idx].name = name.trimmingCharacters(in: .whitespaces)
         }
         if let emoji, !emoji.isEmpty { groups[idx].emoji = emoji }
-        if let seekingMembers { groups[idx].seekingMembers = seekingMembers }
-        if let openToMerge { groups[idx].openToMerge = openToMerge }
         enqueue(.updateGroup(groups[idx]))
         persist()
     }

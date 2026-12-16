@@ -150,28 +150,22 @@ struct MealGroup: Identifiable, Equatable, Codable {
     var name: String
     var emoji: String
     var memberIDs: [UUID]
-    var seekingMembers: Bool
-    var openToMerge: Bool
 
-    init(id: UUID = UUID(), name: String, emoji: String, memberIDs: [UUID],
-         seekingMembers: Bool = true, openToMerge: Bool = true) {
+    init(id: UUID = UUID(), name: String, emoji: String, memberIDs: [UUID]) {
         self.id = id
         self.name = name
         self.emoji = emoji
         self.memberIDs = memberIDs
-        self.seekingMembers = seekingMembers
-        self.openToMerge = openToMerge
     }
 }
 
+// ponytail: one case since group cards left Discover; fold into UserProfile if it stays that way.
 enum DeckCard: Identifiable, Equatable {
     case person(UserProfile)
-    case group(MealGroup)
 
     var id: UUID {
         switch self {
         case .person(let p): return p.id
-        case .group(let g): return g.id
         }
     }
 }

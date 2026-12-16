@@ -47,8 +47,6 @@ struct GroupRow: Codable, Equatable {
     var id: UUID
     var name: String
     var emoji: String
-    var seeking_members: Bool
-    var open_to_merge: Bool
     var created_by: UUID
 }
 
@@ -265,7 +263,7 @@ final class SyncService: SyncBackend {
             dishes.append(contentsOf: rows)
         }
         let groups: [GroupRow] = try await client.from("groups")
-            .select("id,name,emoji,seeking_members,open_to_merge,created_by")
+            .select("id,name,emoji,created_by")
             .execute().value
         // last_read_at tolerates a pre-0009 schema: fall back to the bare
         // column list rather than failing the whole pull.
@@ -352,8 +350,7 @@ final class SyncService: SyncBackend {
             },
             groups: groups.map { g in
                 MealGroup(id: g.id, name: g.name, emoji: g.emoji,
-                          memberIDs: (membersByGroup[g.id] ?? []).map(\.member_id),
-                          seekingMembers: g.seeking_members, openToMerge: g.open_to_merge)
+                          memberIDs: (membersByGroup[g.id] ?? []).map(\.member_id))
             },
             swipedIDs: swipes.map(\.target_id),
             blockedIDs: blocks.map(\.blocked_id),
@@ -612,17 +609,12 @@ final class SyncService: SyncBackend {
     private struct GroupUpdate: Encodable {
         var name: String
         var emoji: String
-        var seeking_members: Bool
-        var open_to_merge: Bool
     }
 
-    /// Syncs member-editable group settings (rename/emoji — plan 03-G4 — and
-    /// the seeking/merge toggles, which previously never left the device).
+    /// Syncs member-editable group settings (rename/emoji — plan 03-G4).
     func updateGroup(_ group: MealGroup) async throws {
         try await client.from("groups")
-            .update(GroupUpdate(name: group.name, emoji: group.emoji,
-                                seeking_members: group.seekingMembers,
-                                open_to_merge: group.openToMerge))
+            .update(GroupUpdate(name: group.name, emoji: group.emoji))
             .eq("id", value: group.id)
             .execute()
     }
@@ -631,14 +623,12 @@ final class SyncService: SyncBackend {
         // Insert is made retry-safe with an existence check (the id is
         // client-generated, so a retry after a half-applied create resumes).
         let existing: [GroupRow] = (try? await client.from("groups")
-            .select("id,name,emoji,seeking_members,open_to_merge,created_by")
+            .select("id,name,emoji,created_by")
             .eq("id", value: group.id)
             .execute().value) ?? []
         if existing.isEmpty {
             try await client.from("groups")
-                .insert(GroupRow(id: group.id, name: group.name, emoji: group.emoji,
-                                 seeking_members: group.seekingMembers,
-                                 open_to_merge: group.openToMerge, created_by: userID))
+                .insert(GroupRow(id: group.id, name: group.name, emoji: group.emoji, created_by: userID))
                 .execute()
         }
         try await client.from("group_members")
@@ -684,14 +674,11 @@ final class SyncService: SyncBackend {
             .execute()
     }
 
-    func mergeGroups(source: UUID, dest: UUID) async throws {
-        try await client.rpc("merge_groups", params: ["source": source, "dest": dest]).execute()
-    }
 
-    func joinGroup(groupID: UUID) async throws {
-        try await client.from("group_members")
-            .upsert(GroupMemberRow(group_id: groupID, member_id: userID))
-            .execute()
+    /// Adds one of my matches to a group I'm in. The server checks the
+    /// membership, the match, and blocks (0023 add_group_member).
+    func addGroupMember(groupID: UUID, memberID: UUID) async throws {
+        try await client.rpc("add_group_member", params: ["g": groupID, "person": memberID]).execute()
     }
 
     func leaveGroup(groupID: UUID) async throws {
@@ -840,11 +827,11 @@ final class SyncService: SyncBackend {
             switch op {
             case .swipe(let targetID, let kind, let liked):
                 _ = try await recordSwipe(targetID: targetID, kind: kind, liked: liked)
-            case .joinGroup(let id): try await joinGroup(groupID: id)
+            case .joinGroup, .mergeGroups: break // retired; see PendingOp
+            case .addMember(let groupID, let memberID): try await addGroupMember(groupID: groupID, memberID: memberID)
             case .leaveGroup(let id): try await leaveGroup(groupID: id)
             case .createGroup(let group): try await createGroup(group)
             case .updateGroup(let group): try await updateGroup(group)
-            case .mergeGroups(let source, let dest): try await mergeGroups(source: source, dest: dest)
             case .sendMessage(let message): try await sendMessage(message)
             case .deleteMessage(let id): try await deleteMessage(id: id)
             case .markRead(let groupID, let at): try await markRead(groupID: groupID, at: at)

@@ -9,7 +9,7 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 
-select plan(20);
+select plan(23);
 
 -- ---------- Seed users ----------
 insert into auth.users (id, email) values
@@ -162,6 +162,24 @@ select is(
     || '/' || (select count(*) from public.profile_drafts
                where id = '00000000-0000-0000-0000-00000000000a'),
   'new bio/0', 'published content updated and the draft cleared');
+
+-- ---------- Groups grow only by adding matches (0023) ----------
+select test_as('00000000-0000-0000-0000-00000000000b');
+select throws_ok(
+  $$ insert into public.group_members (group_id, member_id)
+     values ('00000000-0000-0000-0000-000000000e01', '00000000-0000-0000-0000-00000000000b') $$,
+  '42501', null, 'nobody can add themselves to someone else''s group');
+select test_as('00000000-0000-0000-0000-00000000000a');
+select is(
+  public.add_group_member('00000000-0000-0000-0000-000000000e01', '00000000-0000-0000-0000-000000000020'),
+  false, 'members cannot add people they have not matched with');
+select set_config('role', 'none', true);
+insert into public.matches (a, b) values
+  ('00000000-0000-0000-0000-00000000000a', '00000000-0000-0000-0000-000000000020');
+select test_as('00000000-0000-0000-0000-00000000000a');
+select is(
+  public.add_group_member('00000000-0000-0000-0000-000000000e01', '00000000-0000-0000-0000-000000000020'),
+  true, 'members can add someone they matched with');
 
 select * from finish();
 rollback;

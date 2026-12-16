@@ -4,11 +4,9 @@ struct DiscoverView: View {
     @Environment(AppStore.self) private var store
     @State private var dragOffset: CGSize = .zero
     @State private var match: UserProfile?
-    @State private var joinedGroup: MealGroup?
     @State private var reporting: DeckCard?
     @State private var reportLimitHit = false
     @State private var detailPerson: UserProfile?
-    @State private var detailGroup: MealGroup?
     @State private var showingFilters = false
     // Contextual push primer (plan 04): offered once, right after the first
     // match — the moment a notification's value is self-evident.
@@ -86,10 +84,6 @@ struct DiscoverView: View {
                                     guard index == 0 else { return }
                                     switch card {
                                     case .person(let person): detailPerson = person
-                                    // Groups are inspectable before joining
-                                    // (plan 03-D4) — swiping right on
-                                    // strangers' word alone was a weird ask.
-                                    case .group(let group): detailGroup = group
                                     }
                                 }
                                 .gesture(index == 0 ? dragGesture(for: card) : nil)
@@ -137,16 +131,6 @@ struct DiscoverView: View {
         }
         .sheet(item: $detailPerson) { person in
             PersonDetailSheet(person: person)
-        }
-        .sheet(item: $detailGroup) { group in
-            GroupDetailSheet(group: group)
-        }
-        .alert("You joined \(joinedGroup?.name ?? "")!", isPresented: Binding(
-            get: { joinedGroup != nil }, set: { if !$0 { joinedGroup = nil } }
-        )) {
-            Button("Nice", role: .cancel) {}
-        } message: {
-            Text("Say hi in the Groups tab and post the dish you'll contribute this week.")
         }
         .confirmationDialog("Report or block", isPresented: Binding(
             get: { reporting != nil }, set: { if !$0 { reporting = nil } }
@@ -267,7 +251,6 @@ struct DiscoverView: View {
             let outcome = await store.swipe(card, liked: liked)
             switch outcome {
             case .matched(let person): match = person
-            case .joinedGroup(let group): joinedGroup = group
             case .none: break
             }
         }
@@ -434,88 +417,6 @@ struct DeckFilterSheet: View {
             }
         }
         .presentationDetents([.medium, .large])
-    }
-}
-
-/// Inspect a group before joining (plan 03-D4): members, their dishes, and
-/// how near they are — so a right-swipe is an informed choice.
-struct GroupDetailSheet: View {
-    @Environment(AppStore.self) private var store
-    let group: MealGroup
-
-    var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                ZStack {
-                    LinearGradient(colors: [Color(hue: 0.3, saturation: 0.4, brightness: 0.9),
-                                            Color(hue: 0.42, saturation: 0.5, brightness: 0.7)],
-                                   startPoint: .topLeading, endPoint: .bottomTrailing)
-                    Text(group.emoji).font(.system(size: 80))
-                }
-                .frame(height: 180)
-                .clipShape(RoundedRectangle(cornerRadius: 24))
-
-                Text(group.name).font(.largeTitle.bold())
-
-                let members = store.members(of: group)
-                let spread = Set(members.compactMap {
-                    AreaProximity(mine: store.me.areaCode, theirs: $0.areaCode).label
-                }).sorted()
-                if !spread.isEmpty {
-                    Label(spread.joined(separator: " · "), systemImage: "mappin.and.ellipse")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                }
-
-                VStack(alignment: .leading, spacing: 10) {
-                    Text("Who's at the table").font(.headline)
-                    ForEach(members) { member in
-                        HStack(spacing: 12) {
-                            PhotoView(photo: member.photo, height: 44)
-                                .frame(width: 44)
-                                .clipShape(Circle())
-                            VStack(alignment: .leading) {
-                                Text(member.name).font(.subheadline.weight(.medium))
-                                if let dish = member.dishes.first {
-                                    Text("\(dish.emoji) \(dish.name)")
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
-                                } else {
-                                    Text("No dish posted yet")
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
-                                }
-                            }
-                            Spacer()
-                        }
-                    }
-                }
-
-                // Allergen exposure is the thing worth knowing before you join a
-                // table you'll be trading food with each week (salvaged from a
-                // parallel working copy; fits the app's safety-first stance).
-                let allergenNotes = Set(members.flatMap(\.dishes).map(\.allergenNote).filter { !$0.isEmpty })
-                if !allergenNotes.isEmpty {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Label("Allergens declared at this table", systemImage: "exclamationmark.triangle")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(.orange)
-                        ForEach(allergenNotes.sorted(), id: \.self) { note in
-                            Text("• \(note)").font(.caption).foregroundStyle(.secondary)
-                        }
-                    }
-                    .padding(10)
-                    .background(RoundedRectangle(cornerRadius: 12).fill(.orange.opacity(0.08)))
-                }
-
-                Text("Swipe right on the card to join and trade a portion of your dish each week.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-            .padding(20)
-        }
-        .presentationDetents([.medium, .large])
-        .presentationDragIndicator(.visible)
     }
 }
 

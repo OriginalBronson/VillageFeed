@@ -138,7 +138,6 @@ struct GroupDetailView: View {
     @Environment(AppStore.self) private var store
     @Environment(\.dismiss) private var dismiss
     let groupID: UUID
-    @State private var mergeTarget: MealGroup?
     @State private var confirmingLeave = false
     @State private var editingGroup = false
 
@@ -214,45 +213,29 @@ struct GroupDetailView: View {
                     .badge(store.unreadCount(in: group))
                 }
 
-                Section("Grow the group") {
-                    Toggle("Seeking new members", isOn: Binding(
-                        get: { group.seekingMembers },
-                        set: { store.updateGroupSettings(group.id, seekingMembers: $0) }
-                    ))
-                    // openToMerge existed on the model but was never
-                    // user-visible (plan 03-G3) — consent starts with a toggle.
-                    Toggle("Open to merging", isOn: Binding(
-                        get: { group.openToMerge },
-                        set: { store.updateGroupSettings(group.id, openToMerge: $0) }
-                    ))
-
-                    // Group-side invite loop (plan 12-B): the people most
-                    // motivated to recruit are the ones short a cook.
-                    if group.seekingMembers {
-                        ShareLink(item: store.inviteMessage) {
-                            Label("Your table has room — invite a neighbor", systemImage: "square.and.arrow.up")
-                        }
-                    }
-
-                    // Merge consent (plan 03-G3): you can only fold together
-                    // groups you belong to on BOTH sides — no more absorbing a
-                    // stranger's group with one confirm.
-                    let candidates = store.groups.filter {
-                        $0.id != group.id && $0.openToMerge && $0.memberIDs.contains(store.me.id)
-                    }
-                    if candidates.isEmpty {
-                        Text("You can merge two of your own groups when both are open to merging.")
+                // Groups grow by adding people you've matched with (server-
+                // enforced). No public listing, no merging: to combine two
+                // tables, add the people.
+                Section {
+                    let addable = store.addableMatches(for: group)
+                    if addable.isEmpty {
+                        Text("Match with more cooks in Discover to add them here.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     } else {
-                        ForEach(candidates) { other in
+                        ForEach(addable) { person in
                             Button {
-                                mergeTarget = other
+                                store.addMember(person, to: group)
                             } label: {
-                                Label("Merge with \(other.emoji) \(other.name) (\(other.memberIDs.count))", systemImage: "arrow.triangle.merge")
+                                Label("Add \(person.name)", systemImage: "person.badge.plus")
                             }
                         }
                     }
+                    ShareLink(item: store.inviteMessage) {
+                        Label("Invite a neighbor to VillageFeed", systemImage: "square.and.arrow.up")
+                    }
+                } header: {
+                    Text("Add people")
                 }
 
                 Section {
@@ -280,19 +263,6 @@ struct GroupDetailView: View {
                 Button("Cancel", role: .cancel) {}
             } message: {
                 Text("You'll stop seeing this group's table talk and weekly trades.")
-            }
-            .alert("Merge groups?", isPresented: Binding(
-                get: { mergeTarget != nil }, set: { if !$0 { mergeTarget = nil } }
-            )) {
-                Button("Merge", role: .destructive) {
-                    if let other = mergeTarget {
-                        store.merge(other, into: group)
-                    }
-                    mergeTarget = nil
-                }
-                Button("Cancel", role: .cancel) { mergeTarget = nil }
-            } message: {
-                Text("Everyone from \(mergeTarget?.name ?? "the other group") joins \(group.name). More cooks, more dishes.")
             }
         } else {
             ContentUnavailableView("Group not found", systemImage: "questionmark")

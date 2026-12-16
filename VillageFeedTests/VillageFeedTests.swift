@@ -32,23 +32,37 @@ struct VillageFeedTests {
         #expect(!store.deck.contains { $0.id == liker.id })
     }
 
-    @Test func swipingRightOnGroupJoinsIt() async {
-        let store = AppStore(persisted: false, seeded: true)
-        let group = store.groups[0]
-        let outcome = await store.swipe(.group(group), liked: true)
-        guard case .joinedGroup(let joined) = outcome else {
-            Issue.record("expected joinedGroup outcome")
-            return
-        }
-        #expect(joined.memberIDs.contains(store.me.id))
-        #expect(store.myGroups.count == 1)
+    /// Demo fixture: put "me" at a seed group's table (joining by swipe is gone).
+    private func seat(_ store: AppStore, in group: MealGroup) {
+        guard let i = store.groups.firstIndex(where: { $0.id == group.id }),
+              !store.groups[i].memberIDs.contains(store.me.id) else { return }
+        store.groups[i].memberIDs.append(store.me.id)
     }
 
-    @Test func soloMemberCanJoinMultipleGroups() {
+    @Test func discoverShowsPeopleOnlyNoGroupCards() {
         let store = AppStore(persisted: false, seeded: true)
-        store.join(store.groups[0])
-        store.join(store.groups[1])
-        #expect(store.myGroups.count == 2)
+        #expect(!store.deck.isEmpty)
+        #expect(store.deck.allSatisfy { store.people.map(\.id).contains($0.id) })
+    }
+
+    @Test func groupsGrowOnlyByAddingYourMatches() async {
+        let store = AppStore(persisted: false, seeded: true)
+        let backend = ScriptedBackend()
+        store.sync = backend
+        let partner = store.people[0], stranger = store.people[1], later = store.people[2]
+        store.matchedIDs = [partner.id, later.id]
+        let group = store.createGroup(named: "Pair", emoji: "🍽️", with: partner)
+        await store.drainOutbox()
+        // Creating adds the match server-side too (it used to stay local-only).
+        #expect(backend.performed.contains(.addMember(groupID: group.id, memberID: partner.id)))
+
+        #expect(store.addableMatches(for: store.groups.first { $0.id == group.id }!).map(\.id) == [later.id])
+        store.addMember(later, to: group)
+        let grown = store.groups.first { $0.id == group.id }!
+        #expect(grown.memberIDs.contains(later.id))
+        #expect(store.messages(in: grown).contains { $0.system && $0.text.contains(later.name) })
+        #expect(store.addableMatches(for: grown).isEmpty)
+        _ = stranger // not a match: never offered (server refuses it too)
     }
 
     @Test func matchCanSeedATwoPersonGroup() {
@@ -57,18 +71,6 @@ struct VillageFeedTests {
         let group = store.createGroup(named: "Test", emoji: "🍽️", with: partner)
         #expect(group.memberIDs.count == 2)
         #expect(store.myGroups.contains { $0.id == group.id })
-    }
-
-    @Test func mergeUnionsMembersAndRemovesSourceGroup() {
-        let store = AppStore(persisted: false, seeded: true)
-        let a = store.groups[1]
-        let b = store.groups[0]
-        let expected = Set(a.memberIDs).union(b.memberIDs)
-        let merged = store.merge(a, into: b)
-        #expect(merged != nil)
-        #expect(Set(merged!.memberIDs) == expected)
-        #expect(!store.groups.contains { $0.id == a.id })
-        #expect(!store.deck.contains { $0.id == a.id })
     }
 
     @Test func reportInstantlyFreezesAndQueuesForReview() {
@@ -147,7 +149,7 @@ struct VillageFeedTests {
         let swiped = store.people[4]
         await store.swipe(.person(swiped), liked: false)
         store.report(store.people[0], reason: .fakeProfile)
-        store.join(store.groups[0])
+        seat(store, in: store.groups[0])
         let state = PersistedState(
             me: store.me, people: store.people, groups: store.groups,
             swipedIDs: store.swipedIDs, matchedIDs: store.matchedIDs, blockedIDs: store.blockedIDs,
@@ -168,7 +170,7 @@ struct VillageFeedTests {
         let store = AppStore(persisted: false, seeded: true)
         let person = store.people.first { $0.likesYou }!
         store.matchedIDs.append(person.id)
-        store.join(store.groups[0])
+        seat(store, in: store.groups[0])
         store.block(person)
         #expect(!store.deck.contains { $0.id == person.id })
         #expect(!store.likedMe.contains { $0.id == person.id })
@@ -209,7 +211,7 @@ struct VillageFeedTests {
 
     @Test func adoptIdentityRewritesMeAndGroupMembership() {
         let store = AppStore(persisted: false, seeded: true)
-        store.join(store.groups[0])
+        seat(store, in: store.groups[0])
         let serverID = UUID()
         store.adoptIdentity(serverID)
         #expect(store.me.id == serverID)
@@ -229,12 +231,11 @@ struct VillageFeedTests {
         let outsideGroup = store.groups[0]
         #expect(store.sendMessage("hi", in: outsideGroup) == nil) // not a member yet
 
-        store.join(outsideGroup) // posts a "joined the table" system message
+        seat(store, in: outsideGroup)
         let sent = store.sendMessage("  brisket Thursday?  ", in: outsideGroup)
         #expect(sent?.text == "brisket Thursday?")
         let humanMessages = { store.messages(in: outsideGroup).filter { !$0.system } }
         #expect(humanMessages().count == 1)
-        #expect(store.messages(in: outsideGroup).contains { $0.system }) // join event landed
         #expect(store.sendMessage("   ", in: outsideGroup) == nil) // whitespace-only rejected
 
         // Messages from someone I block disappear from my view of the chat
@@ -334,7 +335,7 @@ struct VillageFeedTests {
 
     @Test func wipeLocalStateReturnsToSeedWorld() async {
         let store = AppStore(persisted: false, seeded: true)
-        store.join(store.groups[0])
+        seat(store, in: store.groups[0])
         await store.swipe(store.deck.first!, liked: true)
         store.sendMessage("hi", in: store.groups[0])
         store.wipeLocalState()
@@ -348,7 +349,7 @@ struct VillageFeedTests {
 
     @Test func remoteMessageInsertDedupesAndResolvesNames() {
         let store = AppStore(persisted: false, seeded: true)
-        store.join(store.groups[0]) // posts a system join message
+        seat(store, in: store.groups[0])
         let humanMessages = { store.messages(in: store.groups[0]).filter { !$0.system } }
         let sender = store.people.first { store.groups[0].memberIDs.contains($0.id) }!
         let row = MessageRow(id: UUID(), group_id: store.groups[0].id, sender_id: sender.id,
@@ -368,7 +369,7 @@ struct VillageFeedTests {
 
     @Test func leavingAGroupRemovesMeAndCullsEmptyGroups() {
         let store = AppStore(persisted: false, seeded: true)
-        store.join(store.groups[0])
+        seat(store, in: store.groups[0])
         let joined = store.myGroups[0]
         store.leave(joined)
         #expect(store.myGroups.isEmpty)
@@ -584,7 +585,7 @@ struct VillageFeedTests {
 
     @Test func unreadCountsFollowReadMarkers() {
         let store = AppStore(persisted: false, seeded: true)
-        store.join(store.groups[0])
+        seat(store, in: store.groups[0])
         let other = store.people.first { store.groups[0].memberIDs.contains($0.id) }!
         store.receiveRemoteMessage(MessageRow(id: UUID(), group_id: store.groups[0].id,
                                               sender_id: other.id, text: "soup's on", sent_at: .now))
@@ -599,7 +600,7 @@ struct VillageFeedTests {
 
     @Test func reportingAMessageFreezesSenderAndAttachesText() {
         let store = AppStore(persisted: false, seeded: true)
-        store.join(store.groups[0])
+        seat(store, in: store.groups[0])
         let other = store.people.first { store.groups[0].memberIDs.contains($0.id) }!
         store.receiveRemoteMessage(MessageRow(id: UUID(), group_id: store.groups[0].id,
                                               sender_id: other.id, text: "venmo me $20", sent_at: .now))
@@ -614,7 +615,7 @@ struct VillageFeedTests {
 
     @Test func deletingMyMessageRemovesItOthersStay() {
         let store = AppStore(persisted: false, seeded: true)
-        store.join(store.groups[0])
+        seat(store, in: store.groups[0])
         let mine = store.sendMessage("typo galore", in: store.groups[0])!
         store.deleteMessage(mine)
         #expect(!store.messages(in: store.groups[0]).contains { $0.id == mine.id })
@@ -702,7 +703,7 @@ struct VillageFeedTests {
 
     @Test func oversizeMessageIsCappedNotPoisoned() {
         let store = AppStore(persisted: false, seeded: true)
-        store.join(store.groups[0])
+        seat(store, in: store.groups[0])
         let sent = store.sendMessage(String(repeating: "x", count: 3000), in: store.groups[0])
         // Capped to the server's char_length check (0003) so the outbox op
         // can't fail on every retry forever.
@@ -858,7 +859,7 @@ struct VillageFeedTests {
         let backend = ScriptedBackend()
         backend.online = false
         store.sync = backend
-        store.join(store.groups[0])
+        seat(store, in: store.groups[0])
         let sent = store.sendMessage("brisket thursday", in: store.groups[0])!
         await store.drainOutbox()
         // Offline: op queued, message marked for retry, nothing delivered.
@@ -911,7 +912,7 @@ struct VillageFeedTests {
         let backend = ScriptedBackend()
         backend.online = false
         store.sync = backend
-        store.join(store.groups[0])
+        seat(store, in: store.groups[0])
         let sent = store.sendMessage("typo", in: store.groups[0])!
         store.deleteMessage(sent)
         backend.online = true
