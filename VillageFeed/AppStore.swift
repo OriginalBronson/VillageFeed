@@ -224,7 +224,8 @@ final class AppStore {
         guard me.id != uid else { persist(); return }
         let old = me.id
         me = UserProfile(id: uid, name: me.name, bio: me.bio,
-                         photo: me.photo, dietaryTags: me.dietaryTags, dishes: me.dishes,
+                         photo: me.photo, dietaryTags: me.dietaryTags, dietaryNeeds: me.dietaryNeeds,
+                         dishes: me.dishes,
                          likesYou: false, status: me.status)
         for i in groups.indices {
             groups[i].memberIDs = groups[i].memberIDs.map { $0 == old ? uid : $0 }
@@ -336,7 +337,7 @@ final class AppStore {
         if me.name.isEmpty, let remoteName, !remoteName.isEmpty { me.name = remoteName }
         if me.areaCode == Self.seedMeZIP { me.areaCode = nil }
         if me.bio == Self.seedMeBio { me.bio = "" }
-        if me.dietaryTags == Self.seedMeTags { me.dietaryTags = [] }
+        if me.dietaryTags == Self.seedMeTags { me.dietaryTags = []; me.needs = [] }
         me.dishes.removeAll { $0.name == Self.seedMeDish.name && $0.blurb == Self.seedMeDish.blurb }
         profileReadiness = .needsSetup
         persist()
@@ -348,6 +349,7 @@ final class AppStore {
         me.areaCode = remote.areaCode
         me.bio = remote.bio
         me.dietaryTags = remote.dietaryTags
+        me.dietaryNeeds = remote.dietaryNeeds
         // Moderation status is server-owned: only the server decides who is
         // visible, so the local copy just mirrors it.
         me.status = remote.status
@@ -469,10 +471,10 @@ final class AppStore {
 
     /// The allergy-grade tags and the free-text keyword that marks a dish as
     /// containing them. Shared by the deck's hard screens (plan 06-A1) and the
-    /// pledge-time conflict warning (plan 13 #2). Deliberately short: these are
-    /// the two anaphylaxis-class declarations; intolerances stay soft filters.
+    /// pledge-time conflict warning (plan 13 #2). Deliberately short: medical
+    /// declarations only (DietaryTag.isAlwaysNeed); preferences stay soft.
     static let allergyScreens: [(tag: DietaryTag, keyword: String)] =
-        [(.nutAllergy, "nut"), (.shellfishAllergy, "shellfish")]
+        [(.nutAllergy, "nut"), (.shellfishAllergy, "shellfish"), (.celiac, "gluten")]
 
     /// Hard screens (plan 06-A1): never show a card *incompatible by
     /// declaration*. Conservative — allergen notes are free text, so only the

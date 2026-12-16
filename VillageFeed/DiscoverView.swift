@@ -359,8 +359,8 @@ struct PersonDetailSheet: View {
 
                 if !person.dietaryTags.isEmpty {
                     VStack(alignment: .leading, spacing: 6) {
-                        Text("Dietary needs").font(.headline)
-                        PillRow(tags: person.dietaryTags)
+                        Text("How they eat").font(.headline)
+                        PillRow(person: person, viewer: store.me)
                     }
                 }
 
@@ -417,7 +417,7 @@ struct DeckFilterSheet: View {
                 } header: {
                     Text("Only show cooks who are…")
                 } footer: {
-                    Text("Cards with dishes that all declare your profile's allergies (nuts, shellfish) are hidden automatically. When filters hide cooks, Discover tells you how many.")
+                    Text("Cards with dishes that all declare your profile's allergies (nuts, shellfish, gluten for celiac) are hidden automatically. When filters hide cooks, Discover tells you how many.")
                 }
                 if !store.deckFilters.isEmpty {
                     Button("Clear filters") {

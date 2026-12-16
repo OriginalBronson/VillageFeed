@@ -819,6 +819,32 @@ struct VillageFeedTests {
         #expect(json.contains("\"photo_path\":null"))
     }
 
+    @Test func dietaryTapCyclesPreferenceThenNeed() {
+        var tags: [DietaryTag] = [], needs: [DietaryTag] = []
+        DietaryTagGrid.cycle(.keto, selection: &tags, needs: &needs)
+        #expect(tags == [.keto] && needs.isEmpty)          // into it
+        DietaryTagGrid.cycle(.keto, selection: &tags, needs: &needs)
+        #expect(tags == [.keto] && needs == [.keto])       // must-have
+        DietaryTagGrid.cycle(.keto, selection: &tags, needs: &needs)
+        #expect(tags.isEmpty && needs.isEmpty)             // off
+        DietaryTagGrid.cycle(.celiac, selection: &tags, needs: &needs)
+        #expect(tags == [.celiac] && needs == [.celiac])   // medical: straight to must
+        DietaryTagGrid.cycle(.celiac, selection: &tags, needs: &needs)
+        #expect(tags.isEmpty && needs.isEmpty)
+    }
+
+    @Test func celiacHidesCooksWhoseEveryDishHasGluten() {
+        let store = AppStore(persisted: false, seeded: true)
+        store.me.dietaryTags = [.celiac]
+        var bready = UserProfile(name: "Bready", bio: "", photo: .placeholder(emoji: "🍞", hue: 0.1),
+                                 dishes: [Dish(name: "Sourdough", emoji: "🍞", allergenNote: "contains gluten")])
+        bready.areaCode = AppStore.seedMeZIP
+        store.applyRemote(SyncService.RemoteSnapshot(
+            people: [bready], groups: [], swipedIDs: [], blockedIDs: [],
+            likedMeCount: 0, messages: []))
+        #expect(!store.deck.contains { if case .person(let p) = $0 { p.name == "Bready" } else { false } })
+    }
+
     @Test func photoPathsChangeExactlyWhenTheImageDoes() {
         // 0019 re-reviews on photo_path change, so the path must track content.
         let a = Data("image-a".utf8), b = Data("image-b".utf8)

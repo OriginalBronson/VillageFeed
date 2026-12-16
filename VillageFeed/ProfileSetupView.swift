@@ -188,9 +188,9 @@ private struct SetupDietaryStep: View {
     var body: some View {
         @Bindable var store = store
         SetupPage(emoji: "🥦",
-                  title: "Anything you avoid?",
-                  subtitle: "These show as pills on your card so cooks can match dishes to your needs.") {
-            DietaryTagGrid(selection: $store.me.dietaryTags)
+                  title: "How do you like to eat?",
+                  subtitle: "Find your food people: neighbors who eat the same way show up first, and you'll see what you have in common on their cards.") {
+            DietaryTagGrid(selection: $store.me.dietaryTags, needs: $store.me.needs)
         }
     }
 }

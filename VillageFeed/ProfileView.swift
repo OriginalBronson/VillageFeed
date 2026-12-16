@@ -64,8 +64,8 @@ struct ProfileView: View {
                         .lineLimit(2...4)
                 }
 
-                Section("Dietary needs (shown as pills on your card)") {
-                    DietaryTagGrid(selection: $store.me.dietaryTags)
+                Section("How you eat (neighbors who eat the same way see it)") {
+                    DietaryTagGrid(selection: $store.me.dietaryTags, needs: $store.me.needs)
                         .padding(.vertical, 4)
                 }
 
@@ -260,29 +260,61 @@ struct ProfileView: View {
 }
 
 /// Tappable dietary-pill grid, shared by ProfileView and the setup wizard.
+/// Dietary tags as tappable pills. With `needs`, each tag cycles
+/// off → into it → must-have → off; without it (filters) it's a plain toggle.
+/// Medical tags (allergies, celiac) go straight to must-have.
 struct DietaryTagGrid: View {
     @Binding var selection: [DietaryTag]
+    var needs: Binding<[DietaryTag]>? = nil
 
     var body: some View {
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: 110))], spacing: 8) {
-            ForEach(DietaryTag.allCases) { tag in
-                let on = selection.contains(tag)
-                Button {
-                    if on {
-                        selection.removeAll { $0 == tag }
-                    } else {
-                        selection.append(tag)
-                    }
-                } label: {
-                    Text(tag.rawValue)
+        VStack(alignment: .leading, spacing: 8) {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 110))], spacing: 8) {
+                ForEach(DietaryTag.allCases) { tag in
+                    let on = selection.contains(tag)
+                    let must = on && needs != nil && (tag.isAlwaysNeed || needs!.wrappedValue.contains(tag))
+                    Button { cycle(tag) } label: {
+                        HStack(spacing: 3) {
+                            if must { Image(systemName: "exclamationmark.shield.fill").imageScale(.small) }
+                            Text(tag.rawValue)
+                        }
                         .font(.caption.weight(.medium))
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 6)
-                        .background(Capsule().fill(on ? Color.orange.opacity(0.25) : Color.gray.opacity(0.12)))
-                        .foregroundStyle(on ? .orange : .secondary)
+                        .background(Capsule().fill(must ? Color.orange : on ? Color.orange.opacity(0.2) : Color.gray.opacity(0.12)))
+                        .foregroundStyle(must ? .white : on ? .orange : .secondary)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(tag.rawValue)
+                    .accessibilityValue(must ? "Must-have" : on ? "Into it" : "Off")
                 }
-                .buttonStyle(.plain)
             }
+            if needs != nil {
+                Text("Tap once if you're into it, twice if it's a must (an allergy or strict diet).")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private func cycle(_ tag: DietaryTag) {
+        guard let needs else {
+            if selection.contains(tag) { selection.removeAll { $0 == tag } } else { selection.append(tag) }
+            return
+        }
+        Self.cycle(tag, selection: &selection, needs: &needs.wrappedValue)
+    }
+
+    /// off → into it → must-have → off (medical tags: off → must-have → off).
+    static func cycle(_ tag: DietaryTag, selection: inout [DietaryTag], needs: inout [DietaryTag]) {
+        if !selection.contains(tag) {
+            selection.append(tag)
+            if tag.isAlwaysNeed, !needs.contains(tag) { needs.append(tag) }
+        } else if !tag.isAlwaysNeed, !needs.contains(tag) {
+            needs.append(tag)
+        } else {
+            selection.removeAll { $0 == tag }
+            needs.removeAll { $0 == tag }
         }
     }
 }

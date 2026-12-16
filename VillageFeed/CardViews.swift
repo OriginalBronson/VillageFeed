@@ -89,7 +89,7 @@ struct PersonCard: View {
                 }
 
                 if !person.dietaryTags.isEmpty {
-                    PillRow(tags: person.dietaryTags)
+                    PillRow(person: person, viewer: store.me)
                 }
             }
             .padding(16)
@@ -113,7 +113,7 @@ struct PersonCard: View {
                 .map(\.name).joined(separator: "; ") + ".")
         }
         if !person.dietaryTags.isEmpty {
-            parts.append("Dietary needs: " + person.dietaryTags.map(\.rawValue).joined(separator: ", ") + ".")
+            parts.append(PillRow.summary(person, viewer: store.me))
         }
         return parts.joined(separator: " ")
     }
@@ -209,22 +209,42 @@ struct PhotoView: View {
     }
 }
 
+/// Dietary pills. Must-haves are solid with a shield; tags the viewer
+/// shares are marked, since common ground is the point of showing them.
 struct PillRow: View {
-    let tags: [DietaryTag]
+    let person: UserProfile
+    var viewer: UserProfile? = nil
 
     var body: some View {
+        let shared = Set(viewer?.dietaryTags ?? [])
         FlowLayout(spacing: 6) {
-            ForEach(tags) { tag in
-                Text(tag.rawValue)
-                    .font(.caption.weight(.medium))
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 5)
-                    .background(Capsule().fill(Color.orange.opacity(0.15)))
-                    .foregroundStyle(.orange)
+            ForEach(person.dietaryTags) { tag in
+                let must = person.isNeed(tag)
+                HStack(spacing: 3) {
+                    if must { Image(systemName: "exclamationmark.shield.fill").imageScale(.small) }
+                    if shared.contains(tag) { Image(systemName: "hand.wave.fill").imageScale(.small) }
+                    Text(tag.rawValue)
+                }
+                .font(.caption.weight(.medium))
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .background(Capsule().fill(must ? Color.orange : Color.orange.opacity(0.15)))
+                .foregroundStyle(must ? .white : .orange)
             }
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Dietary needs: \(tags.map(\.rawValue).joined(separator: ", "))")
+        .accessibilityLabel(Self.summary(person, viewer: viewer))
+    }
+
+    static func summary(_ person: UserProfile, viewer: UserProfile?) -> String {
+        let needs = person.dietaryTags.filter(person.isNeed)
+        let likes = person.dietaryTags.filter { !person.isNeed($0) }
+        let shared = person.dietaryTags.filter { viewer?.dietaryTags.contains($0) ?? false }
+        var parts: [String] = []
+        if !needs.isEmpty { parts.append("Must-haves: " + needs.map(\.rawValue).joined(separator: ", ") + ".") }
+        if !likes.isEmpty { parts.append("Into: " + likes.map(\.rawValue).joined(separator: ", ") + ".") }
+        if !shared.isEmpty { parts.append("In common with you: " + shared.map(\.rawValue).joined(separator: ", ") + ".") }
+        return parts.joined(separator: " ")
     }
 }
 

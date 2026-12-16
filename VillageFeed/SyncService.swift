@@ -10,6 +10,8 @@ struct ProfileRow: Codable, Equatable {
     var name: String
     var bio: String
     var dietary_tags: [String]
+    // Must-haves among dietary_tags (0022); optional for older select lists.
+    var dietary_needs: [String]?
     var status: String
     var photo_path: String?
     // Coarse area (plan 06-B); optional for pre-0010 schemas.
@@ -175,6 +177,7 @@ extension UserProfile {
             photo: photoURL.map(Photo.remote)
                 ?? .placeholder(emoji: "🧑‍🍳", hue: Double(abs(row.id.hashValue % 100)) / 100.0),
             dietaryTags: row.dietary_tags.compactMap(DietaryTag.init(rawValue:)),
+            dietaryNeeds: (row.dietary_needs ?? []).compactMap(DietaryTag.init(rawValue:)),
             dishes: dishes.map {
                 Dish(id: $0.id, name: $0.name, emoji: $0.emoji, blurb: $0.blurb, allergenNote: $0.allergen_note,
                      photo: dishPhotoURLs[$0.id].map(Photo.remote))
@@ -223,7 +226,7 @@ final class SyncService: SyncBackend {
     func pull(near areaCode: String?) async throws -> RemoteSnapshot {
         let profiles: [ProfileRow]
         var query = client.from("profiles")
-            .select("id,name,bio,dietary_tags,status,photo_path,area_code,created_at")
+            .select("id,name,bio,dietary_tags,dietary_needs,status,photo_path,area_code,created_at")
             .neq("id", value: userID)
         // Your area = your ZIP's 3-digit prefix (the USPS sectional center),
         // so the 500-row cap is spent on neighbors, not the whole country.
@@ -244,7 +247,7 @@ final class SyncService: SyncBackend {
         } else {
             // Pre-0010 schema fallback.
             profiles = try await client.from("profiles")
-                .select("id,name,bio,dietary_tags,status,photo_path")
+                .select("id,name,bio,dietary_tags,dietary_needs,status,photo_path")
                 .neq("id", value: userID)
                 .execute().value
         }
@@ -387,14 +390,14 @@ final class SyncService: SyncBackend {
         do {
             var row: ProfileRow
             if let withArea: ProfileRow = try? await client.from("profiles")
-                .select("id,name,bio,dietary_tags,status,photo_path,area_code")
+                .select("id,name,bio,dietary_tags,dietary_needs,status,photo_path,area_code")
                 .eq("id", value: userID)
                 .single()
                 .execute().value {
                 row = withArea
             } else {
                 row = try await client.from("profiles")
-                    .select("id,name,bio,dietary_tags,status,photo_path")
+                    .select("id,name,bio,dietary_tags,dietary_needs,status,photo_path")
                     .eq("id", value: userID)
                     .single()
                     .execute().value
@@ -441,6 +444,7 @@ final class SyncService: SyncBackend {
     /// (name, bio, photos, dishes) goes to profile_drafts instead (0020).
     private struct ProfileUpdate: Encodable {
         var dietary_tags: [String]
+        var dietary_needs: [String]
         // ToS acceptance record (plan 09-C); omitted when never accepted.
         var tos_version: String?
         var tos_accepted_at: Date?
@@ -521,6 +525,8 @@ final class SyncService: SyncBackend {
     func pushProfile(_ me: UserProfile) async throws {
         try await client.from("profiles")
             .update(ProfileUpdate(dietary_tags: me.dietaryTags.map(\.rawValue),
+                                  // Needs only count while still selected.
+                                  dietary_needs: me.needs.filter(me.dietaryTags.contains).map(\.rawValue),
                                   tos_version: LegalDocs.acceptedVersion,
                                   tos_accepted_at: LegalDocs.acceptedAt,
                                   area_code: me.areaCode,

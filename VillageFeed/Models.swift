@@ -13,8 +13,18 @@ enum DietaryTag: String, CaseIterable, Codable, Identifiable, Hashable {
     case noPork = "No pork"
     case mildSpice = "Mild spice"
     case highProtein = "High protein"
+    case celiac = "Celiac"
+    case keto = "Keto"
+    case sugarFree = "Sugar-free"
+    case lowSugar = "Low-sugar"
+    case organic = "Organic"
+    case local = "Local"
 
     var id: String { rawValue }
+
+    /// Medical declarations: never a mere preference, so they skip the
+    /// "into it" state and always drive the allergy safety screens.
+    var isAlwaysNeed: Bool { [.nutAllergy, .shellfishAllergy, .celiac].contains(self) }
 }
 
 enum Photo: Equatable, Hashable, Codable {
@@ -66,6 +76,15 @@ struct UserProfile: Identifiable, Equatable, Codable {
     // behind "nearby", never displayed raw to other users. Optional so
     // pre-upgrade snapshots decode.
     var areaCode: String?
+    // The subset of dietaryTags that are must-haves (allergy, strict diet)
+    // rather than preferences. Optional so older snapshots decode; use
+    // `needs`.
+    var dietaryNeeds: [DietaryTag]?
+    var needs: [DietaryTag] {
+        get { dietaryNeeds ?? [] }
+        set { dietaryNeeds = newValue }
+    }
+    func isNeed(_ tag: DietaryTag) -> Bool { tag.isAlwaysNeed || needs.contains(tag) }
     // Trust signals v1 (plan 10): from actions, not opinions. Server-derived,
     // never client-writable; optional for old snapshots.
     var tradesCount: Int?
@@ -75,7 +94,8 @@ struct UserProfile: Identifiable, Equatable, Codable {
     var pendingEdit: PendingEdit? = nil
 
     init(id: UUID = UUID(), name: String, bio: String,
-         photo: Photo, dietaryTags: [DietaryTag] = [], dishes: [Dish] = [],
+         photo: Photo, dietaryTags: [DietaryTag] = [], dietaryNeeds: [DietaryTag]? = nil,
+         dishes: [Dish] = [],
          likesYou: Bool = false, status: ProfileStatus = .active, areaCode: String? = nil,
          tradesCount: Int? = nil, memberSince: Date? = nil) {
         self.id = id
@@ -83,6 +103,7 @@ struct UserProfile: Identifiable, Equatable, Codable {
         self.bio = bio
         self.photo = photo
         self.dietaryTags = dietaryTags
+        self.dietaryNeeds = dietaryNeeds
         self.dishes = dishes
         self.likesYou = likesYou
         self.status = status
