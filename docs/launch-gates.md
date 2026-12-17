@@ -8,7 +8,7 @@ the stage where it can't wait any longer.
 
 ## friends — people you can text (TestFlight)
 
-- [ ] App record exists in App Store Connect (bundle ID `com.bronsongarcia.VillageFeed`)
+- [x] App record exists in App Store Connect (bundle ID `com.bronsongarcia.VillageFeed`)
 - [ ] Build uploaded, installed on your own iPhone from TestFlight: sign up (email, Google, Apple), add a photo, swipe, match, chat
 - [ ] Friends know: no notifications yet, no password reset, tell you directly if anything is stuck
 
