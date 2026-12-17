@@ -126,6 +126,19 @@ struct PledgeRow: Codable, Equatable {
     var dish_name: String
     var dish_emoji: String
     var week_start: String
+
+    // Writes dish_id even when nil: an omitted column keeps its old value on
+    // upsert, which would leave a re-pledge pointing at the previous dish.
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(id, forKey: .id)
+        try c.encode(group_id, forKey: .group_id)
+        try c.encode(member_id, forKey: .member_id)
+        try c.encode(dish_id, forKey: .dish_id)
+        try c.encode(dish_name, forKey: .dish_name)
+        try c.encode(dish_emoji, forKey: .dish_emoji)
+        try c.encode(week_start, forKey: .week_start)
+    }
 }
 
 struct HandoffRow: Codable, Equatable {
@@ -222,6 +235,8 @@ final class SyncService: SyncBackend {
     }
 
     func pull(near areaCode: String?) async throws -> RemoteSnapshot {
+        // Signed-out reads come back empty, not as errors; never apply those.
+        _ = try await client.auth.session
         let profiles: [ProfileRow]
         var query = client.from("profiles")
             .select("id,name,bio,dietary_tags,dietary_needs,status,photo_path,area_code,created_at")
@@ -300,24 +315,24 @@ final class SyncService: SyncBackend {
             .eq("blocker_id", value: userID)
             .execute().value
         // Matches are stored one row per pair (a < b); either side may be me.
-        let matches: [MatchRow] = (try? await client.from("matches")
+        let matches: [MatchRow] = try await client.from("matches")
             .select("a,b")
             .or("a.eq.\(userID),b.eq.\(userID)")
-            .execute().value) ?? []
+            .execute().value
 
         // Chat: RLS scopes rows to groups I'm a member of. Tolerate the table
         // not existing yet (migration 0003 may lag the app build).
         let messageRows: [MessageRow]
         if let withSystem: [MessageRow] = try? await client.from("group_messages")
             .select("id,group_id,sender_id,text,sent_at,is_system")
-            .order("sent_at", ascending: true)
+            .order("sent_at", ascending: false) // newest 500; messages(in:) sorts
             .limit(500)
             .execute().value {
             messageRows = withSystem
         } else {
             messageRows = (try? await client.from("group_messages")
                 .select("id,group_id,sender_id,text,sent_at")
-                .order("sent_at", ascending: true)
+                .order("sent_at", ascending: false) // newest 500; messages(in:) sorts
                 .limit(500)
                 .execute().value) ?? []
         }
@@ -545,10 +560,8 @@ final class SyncService: SyncBackend {
                                   tos_version: LegalDocs.acceptedVersion,
                                   tos_accepted_at: LegalDocs.acceptedAt,
                                   area_code: me.areaCode,
-                                  referred_by: {
-                                      let code = UserDefaults.standard.string(forKey: "referredBy") ?? ""
-                                      return code.isEmpty ? nil : code
-                                  }()))
+                                  referred_by: AppStore.referralCode(
+                                      in: UserDefaults.standard.string(forKey: "referredBy") ?? "")))
             .eq("id", value: userID)
             .execute()
         // Moderated content: written as a draft that stays private until
@@ -563,7 +576,8 @@ final class SyncService: SyncBackend {
                 photo_path: try await draftPhotoPath(dish.photo, name: "dish-\(dish.id.uuidString.lowercased())")))
         }
         try await client.from("profile_drafts")
-            .upsert(DraftWrite(id: userID, name: me.name, bio: me.bio,
+            // Lengths mirror the profile_drafts checks (0020).
+            .upsert(DraftWrite(id: userID, name: String(me.name.prefix(80)), bio: String(me.bio.prefix(1000)),
                                photo_path: try await draftPhotoPath(me.photo, name: "profile"),
                                dishes: dishRows))
             .execute()
@@ -709,13 +723,22 @@ final class SyncService: SyncBackend {
     // MARK: - Handoff planner (plan 05)
 
     func upsertPledge(_ pledge: WeekPledge) async throws {
-        try await client.from("week_pledges")
-            .upsert(PledgeRow(id: pledge.id, group_id: pledge.groupID,
-                              member_id: pledge.memberID, dish_id: pledge.dishID,
-                              dish_name: pledge.dishName, dish_emoji: pledge.dishEmoji,
-                              week_start: pledge.weekStart),
-                    onConflict: "group_id,member_id,week_start")
-            .execute()
+        func send(dishID: UUID?) async throws {
+            try await client.from("week_pledges")
+                .upsert(PledgeRow(id: pledge.id, group_id: pledge.groupID,
+                                  member_id: pledge.memberID, dish_id: dishID,
+                                  dish_name: pledge.dishName, dish_emoji: pledge.dishEmoji,
+                                  week_start: pledge.weekStart),
+                        onConflict: "group_id,member_id,week_start")
+                .execute()
+        }
+        do {
+            try await send(dishID: pledge.dishID)
+        } catch let error as PostgrestError where error.code == "23503" {
+            // A dish still in review isn't in `dishes` yet; the pledge carries
+            // its own name and emoji, so it stands without the link.
+            try await send(dishID: nil)
+        }
     }
 
     func deletePledge(groupID: UUID, weekStart: String) async throws {
@@ -822,64 +845,116 @@ final class SyncService: SyncBackend {
     /// Streams inserted chat rows (RLS scopes them to my groups). Requires the
     /// table in the supabase_realtime publication (migration 0004). Cancel the
     /// returned task to unsubscribe.
-    func subscribeToMessages(_ handler: @escaping @MainActor (MessageRow) -> Void) -> Task<Void, Never> {
-        let channel = client.channel("group-messages")
-        let inserts = channel.postgresChange(InsertAction.self, schema: "public", table: "group_messages")
+    ///
+    /// Reconnects by itself: after a dropped socket the SDK rejoins channels on
+    /// its own, can join one twice, and the server then closes it, silently.
+    /// So whenever the channel stops being subscribed, start over with a new
+    /// one. Each gets a unique topic because the SDK returns the existing
+    /// channel for a reused topic, and a joined channel takes no new listeners.
+    func subscribeToMessages(onConnect: @escaping @MainActor () -> Void,
+                             _ handler: @escaping @MainActor (MessageRow) -> Void) -> Task<Void, Never> {
+        let client = client
         return Task {
-            await channel.subscribe()
-            for await insert in inserts {
-                if Task.isCancelled { break }
-                if let row = try? insert.decodeRecord(as: MessageRow.self, decoder: Self.realtimeDecoder) {
-                    handler(row)
+            while !Task.isCancelled {
+                let channel = client.channel("group-messages-\(UUID().uuidString)")
+                let inserts = channel.postgresChange(InsertAction.self, schema: "public", table: "group_messages")
+                if (try? await channel.subscribeWithError()) != nil {
+                    onConnect()
+                    let status = channel.statusChange
+                    await withTaskGroup(of: Void.self) { group in
+                        group.addTask { @MainActor in
+                            for await insert in inserts {
+                                if let row = try? insert.decodeRecord(as: MessageRow.self, decoder: Self.realtimeDecoder) {
+                                    handler(row)
+                                }
+                            }
+                        }
+                        group.addTask {
+                            for await now in status where now != .subscribed { return }
+                        }
+                        await group.next()
+                        group.cancelAll()
+                    }
                 }
+                // Own task: ours may be cancelled, and cleanup must still finish.
+                await Task { await client.removeChannel(channel) }.value
+                try? await Task.sleep(for: .seconds(3))
             }
-            await channel.unsubscribe()
         }
     }
 
     // MARK: - Outbox dispatcher (plan 08)
 
-    /// Executes one queued op. false = transient failure, retry later.
-    func perform(_ op: PendingOp) async -> Bool {
+    /// Executes one queued op and classifies the outcome.
+    func perform(_ op: PendingOp) async -> Delivery {
+        // Signed out, a delete or update matches no rows and "succeeds".
+        guard (try? await client.auth.session) != nil else { return .retryLater }
         do {
-            switch op {
-            case .swipe(let targetID, let kind, let liked):
-                _ = try await recordSwipe(targetID: targetID, kind: kind, liked: liked)
-            case .joinGroup, .mergeGroups: break // retired; see PendingOp
-            case .addMember(let groupID, let memberID): try await addGroupMember(groupID: groupID, memberID: memberID)
-            case .leaveGroup(let id): try await leaveGroup(groupID: id)
-            case .createGroup(let group): try await createGroup(group)
-            case .updateGroup(let group): try await updateGroup(group)
-            case .sendMessage(let message): try await sendMessage(message)
-            case .deleteMessage(let id): try await deleteMessage(id: id)
-            case .markRead(let groupID, let at): try await markRead(groupID: groupID, at: at)
-            case .block(let id): try await recordBlock(blockedID: id)
-            case .unblock(let id): try await removeBlock(blockedID: id)
-            case .unmatch(let id): try await deleteMatch(otherID: id)
-            case .deleteSwipe(let id): try await deleteSwipe(targetID: id)
-            case .report(let subjectID, let reason, let detail):
-                try await fileReport(subjectID: subjectID, reason: reason, detail: detail)
-            case .pushProfile(let profile): try await pushProfile(profile)
-            case .requestReview: try await client.functions.invoke("moderate-profile")
-            case .upsertPledge(let pledge): try await upsertPledge(pledge)
-            case .deletePledge(let groupID, let weekStart):
-                try await deletePledge(groupID: groupID, weekStart: weekStart)
-            case .createHandoff(let handoff): try await createHandoff(handoff)
-            case .upsertRSVP(let rsvp): try await upsertRSVP(rsvp)
-            case .incident(let dishID, let detail):
-                try await fileIncident(dishID: dishID, detail: detail)
-            }
-            return true
+            try await execute(op)
+            return .delivered
         } catch {
-            log(error)
-            return false
+            log(error, op)
+            guard Self.isPermanentRefusal(error) else { return .retryLater }
+            // When a token can't be renewed the SDK silently sends the request
+            // signed out, which is refused exactly like a forbidden write.
+            // Only believe the refusal if it repeats with a fresh token.
+            guard await refreshSession() else { return .retryLater }
+            do {
+                try await execute(op)
+                return .delivered
+            } catch {
+                log(error, op)
+                return Self.isPermanentRefusal(error) ? .refused : .retryLater
+            }
         }
     }
 
-    private func log(_ error: Error) {
-        #if DEBUG
-        print("[SyncService] \(error)")
-        #endif
+    /// Postgres said no for a reason time won't fix: constraint (23xxx), bad
+    /// value (22xxx), not permitted (42501), or the daily report limit.
+    static func isPermanentRefusal(_ error: Error) -> Bool {
+        guard let error = error as? PostgrestError else { return false }
+        let code = error.code ?? ""
+        return code.hasPrefix("23") || code.hasPrefix("22") || code == "42501"
+            || error.message.hasPrefix("report limit")
+    }
+
+    private func execute(_ op: PendingOp) async throws {
+        switch op {
+        case .swipe(let targetID, let kind, let liked):
+            _ = try await recordSwipe(targetID: targetID, kind: kind, liked: liked)
+        case .joinGroup, .mergeGroups: break // retired; see PendingOp
+        case .addMember(let groupID, let memberID): try await addGroupMember(groupID: groupID, memberID: memberID)
+        case .leaveGroup(let id): try await leaveGroup(groupID: id)
+        case .createGroup(let group): try await createGroup(group)
+        case .updateGroup(let group): try await updateGroup(group)
+        case .sendMessage(let message): try await sendMessage(message)
+        case .deleteMessage(let id): try await deleteMessage(id: id)
+        case .markRead(let groupID, let at): try await markRead(groupID: groupID, at: at)
+        case .block(let id): try await recordBlock(blockedID: id)
+        case .unblock(let id): try await removeBlock(blockedID: id)
+        case .unmatch(let id): try await deleteMatch(otherID: id)
+        case .deleteSwipe(let id): try await deleteSwipe(targetID: id)
+        case .report(let subjectID, let reason, let detail):
+            try await fileReport(subjectID: subjectID, reason: reason, detail: detail)
+        case .pushProfile(let profile): try await pushProfile(profile)
+        case .requestReview: try await client.functions.invoke("moderate-profile")
+        case .upsertPledge(let pledge): try await upsertPledge(pledge)
+        case .deletePledge(let groupID, let weekStart):
+            try await deletePledge(groupID: groupID, weekStart: weekStart)
+        case .createHandoff(let handoff): try await createHandoff(handoff)
+        case .upsertRSVP(let rsvp): try await upsertRSVP(rsvp)
+        case .incident(let dishID, let detail):
+            try await fileIncident(dishID: dishID, detail: detail)
+        }
+    }
+
+    /// Reaches Console in TestFlight builds too. Op name, code and message
+    /// only: a PostgrestError's detail can quote the user's content.
+    private func log(_ error: Error, _ op: PendingOp? = nil) {
+        let name = op.map { String(String(describing: $0).prefix { $0 != "(" }) } ?? "sync"
+        let what = (error as? PostgrestError).map { "\($0.code ?? "-") \($0.message)" }
+            ?? error.localizedDescription
+        syncLog.error("\(name, privacy: .public) failed: \(what, privacy: .public)")
     }
 }
 

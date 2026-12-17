@@ -771,6 +771,9 @@ struct VillageFeedTests {
             }
             pullCount += 1
             pullOrderMarkers.append("pull")
+            let hook = duringPull
+            duringPull = nil
+            hook?()
             return SyncService.RemoteSnapshot(people: [], groups: [], swipedIDs: [],
                                               blockedIDs: [], likedMeCount: 0, messages: [])
         }
@@ -778,17 +781,27 @@ struct VillageFeedTests {
         var expireTokenOnce = false
         var refreshCount = 0
         func refreshSession() async -> Bool { refreshCount += 1; return true }
-        func perform(_ op: PendingOp) async -> Bool {
-            guard online else { return false }
+        /// Runs while a pull is loading, to write something mid-pull.
+        var duringPull: (() -> Void)?
+        var refuse: (PendingOp) -> Bool = { _ in false }
+        /// Runs while an op is "on the wire", to change the queue mid-send.
+        var duringPerform: (() -> Void)?
+        func perform(_ op: PendingOp) async -> Delivery {
+            guard online else { return .retryLater }
+            if refuse(op) { return .refused }
+            let hook = duringPerform
+            duringPerform = nil
+            hook?()
             performed.append(op)
             pullOrderMarkers.append("op")
-            return true
+            return .delivered
         }
         func recordSwipe(targetID: UUID, kind: String, liked: Bool) async throws -> Bool {
             guard online else { throw URLError(.notConnectedToInternet) }
             return false
         }
-        func subscribeToMessages(_ handler: @escaping @MainActor (MessageRow) -> Void) -> Task<Void, Never> {
+        func subscribeToMessages(onConnect: @escaping @MainActor () -> Void,
+                                 _ handler: @escaping @MainActor (MessageRow) -> Void) -> Task<Void, Never> {
             Task {}
         }
         func syncEntitlement(jws: String?) async {}
@@ -875,6 +888,100 @@ struct VillageFeedTests {
         #expect(backend.pullCount == 1)
     }
 
+    @Test func refusedWriteIsDroppedAndDoesNotBlockTheQueue() async {
+        // Two people propose a handoff: the loser's RSVP points at a handoff
+        // the server never stored. It used to jam every later write forever.
+        let store = AppStore(persisted: false, seeded: true)
+        let backend = ScriptedBackend()
+        backend.refuse = { if case .upsertRSVP = $0 { return true }; return false }
+        store.sync = backend
+        seat(store, in: store.groups[0])
+        let group = store.groups[0]
+        store.proposeHandoff(spot: "Library", at: .now, in: group)
+        let after = store.sendMessage("still works?", in: group)!
+        await store.drainOutbox()
+        #expect(store.outbox.isEmpty)
+        #expect(backend.performed.contains(.sendMessage(after)))
+        #expect(store.handoff(in: group) == nil) // rolled back; the refresh brings theirs
+    }
+
+    @Test func refusedMessageStaysVisibleAndCanBeRetried() async {
+        let store = AppStore(persisted: false, seeded: true)
+        let backend = ScriptedBackend()
+        backend.refuse = { _ in true }
+        store.sync = backend
+        seat(store, in: store.groups[0])
+        let sent = store.sendMessage("hello?", in: store.groups[0])!
+        await store.drainOutbox()
+        #expect(store.failedMessageIDs.contains(sent.id))
+        #expect(store.outbox.isEmpty)
+        backend.refuse = { _ in false }
+        store.retrySend(sent.id)
+        await store.drainOutbox()
+        #expect(backend.performed.contains(.sendMessage(sent)))
+        #expect(!store.failedMessageIDs.contains(sent.id))
+    }
+
+    @Test func queueChangingMidSendNeverDropsAnotherOp() async {
+        // Leaving the chat replaces the in-flight read marker; the message
+        // queued behind it must still go out.
+        let store = AppStore(persisted: false, seeded: true)
+        let backend = ScriptedBackend()
+        store.sync = backend
+        seat(store, in: store.groups[0])
+        let group = store.groups[0]
+        store.markRead(group)
+        let sent = store.sendMessage("see you at 5", in: group)!
+        backend.duringPerform = { store.markRead(group) }
+        await store.drainOutbox()
+        #expect(backend.performed.contains(.sendMessage(sent)))
+        #expect(store.outbox.isEmpty)
+    }
+
+    @Test func aWriteDuringAPullIsNotUndoneByTheOlderSnapshot() async {
+        // Open Groups (starts a pull), tap "Start group" before it finishes.
+        // The snapshot predates the group and used to erase it.
+        let store = AppStore(persisted: false, seeded: true)
+        let backend = ScriptedBackend()
+        store.sync = backend
+        let partner = store.people[0]
+        var seenAfterFirstPull = false
+        backend.duringPull = {
+            store.createGroup(named: "New", emoji: "🍽️", with: partner)
+            seenAfterFirstPull = true
+        }
+        await store.refreshFromServer()
+        #expect(seenAfterFirstPull)
+        // The stale snapshot was discarded: both writes went out, then it
+        // pulled again and applied only that second, current snapshot.
+        #expect(backend.pullCount == 2)
+        #expect(backend.pullOrderMarkers == ["pull", "op", "op", "pull"])
+    }
+
+    @Test func pledgeWithoutADishLinkClearsTheOldOne() throws {
+        let row = PledgeRow(id: UUID(), group_id: UUID(), member_id: UUID(), dish_id: nil,
+                            dish_name: "Chili", dish_emoji: "🌶️", week_start: "2026-12-14")
+        let json = String(decoding: try JSONEncoder().encode(row), as: UTF8.self)
+        #expect(json.contains("\"dish_id\":null"))
+    }
+
+    @Test func permanentRefusalsAreToldApartFromTransientFailures() {
+        for code in ["23503", "23505", "23514", "42501"] {
+            #expect(SyncService.isPermanentRefusal(PostgrestError(code: code, message: "")))
+        }
+        #expect(!SyncService.isPermanentRefusal(PostgrestError(code: "PGRST303", message: "JWT expired")))
+        #expect(!SyncService.isPermanentRefusal(PostgrestError(code: "P0001", message: "message rate limit reached (20 per minute)")))
+        #expect(!SyncService.isPermanentRefusal(URLError(.notConnectedToInternet)))
+    }
+
+    @Test func inviteCodeIsFoundInsideAPastedMessage() {
+        let store = AppStore(persisted: false, seeded: true)
+        #expect(AppStore.referralCode(in: store.inviteMessage) == store.myReferralCode)
+        #expect(AppStore.referralCode(in: " \(store.myReferralCode.uppercased()) ") == store.myReferralCode)
+        #expect(AppStore.referralCode(in: "Maya from the farmers market") == nil)
+        #expect(AppStore.referralCode(in: "") == nil)
+    }
+
     @Test func offlineMessageSurvivesRelaunchAndDeliversExactlyOnce() async throws {
         let store = AppStore(persisted: false, seeded: true)
         let backend = ScriptedBackend()
@@ -938,12 +1045,10 @@ struct VillageFeedTests {
         store.deleteMessage(sent)
         backend.online = true
         await store.drainOutbox()
-        // Neither the send nor a delete for it ever reaches the server.
-        #expect(!backend.performed.contains {
-            if case .sendMessage(let m) = $0 { return m.id == sent.id }
-            if case .deleteMessage(let id) = $0 { return id == sent.id }
-            return false
-        })
+        // The send is cancelled. The delete still goes: an earlier attempt may
+        // have landed with its reply lost.
+        #expect(!backend.performed.contains(.sendMessage(sent)))
+        #expect(backend.performed.contains(.deleteMessage(sent.id)))
     }
 
 }

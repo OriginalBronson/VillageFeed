@@ -51,7 +51,7 @@ final class AppStore {
     var outbox: [PendingOp] = []
     // The auth user whose data this store holds; nil until the first sign-in.
     private(set) var accountID: UUID?
-    @ObservationIgnored private var draining = false
+    @ObservationIgnored private var drainTask: Task<Void, Never>?
     @ObservationIgnored private var pathMonitor: NWPathMonitor?
 
     // Server-provided count of people who liked me (free tier sees the number,
@@ -68,14 +68,40 @@ final class AppStore {
         sync != nil && !hasCompletedFirstPull
     }
 
+    @ObservationIgnored private var refreshTask: Task<Void, Never>?
+    @ObservationIgnored private var refreshAgain = false
+    /// Counts my writes, so a pull can tell that one happened while it ran.
+    @ObservationIgnored private var localWrites = 0
+
     /// Pulls a fresh snapshot and applies it; failures surface as a banner
-    /// instead of vanishing into a `try?` (plan 03-X3). Drains the outbox
-    /// FIRST so my pending writes aren't clobbered by the pull
-    /// (drain-then-pull invariant, plan 08).
+    /// instead of vanishing into a `try?` (plan 03-X3). One runs at a time,
+    /// and callers share it; asking mid-run gets another pass at the end.
+    /// Runs in its own task because SwiftUI cancels a screen's work when the
+    /// screen goes away, and half a pull must not count as a pull.
     func refreshFromServer() async {
+        refreshAgain = true
+        if refreshTask == nil {
+            refreshTask = Task {
+                var passes = 0
+                // ponytail: three passes, then wait for the next trigger.
+                while refreshAgain, passes < 3 {
+                    refreshAgain = false
+                    passes += 1
+                    await refreshOnce()
+                }
+                refreshTask = nil
+            }
+        }
+        await refreshTask?.value
+    }
+
+    /// Drains the outbox FIRST so my pending writes aren't clobbered by the
+    /// pull (drain-then-pull invariant, plan 08).
+    private func refreshOnce() async {
         guard let sync else { return }
         await drainOutbox()
         do {
+            var writesBefore = localWrites
             let snapshot: SyncService.RemoteSnapshot
             do {
                 snapshot = try await sync.pull(near: me.areaCode)
@@ -85,13 +111,22 @@ final class AppStore {
                 // server: renew, then retry once (and flush what it blocked).
                 guard await sync.refreshSession() else { throw error }
                 await drainOutbox()
+                writesBefore = localWrites
                 snapshot = try await sync.pull(near: me.areaCode)
+            }
+            // Signed out or switched accounts meanwhile: not our data.
+            guard self.sync === sync else { return }
+            // I changed something while this was loading, so it's already out
+            // of date; applying it would undo what I just tapped. Pull again.
+            guard localWrites == writesBefore else {
+                refreshAgain = true
+                return
             }
             applyRemote(snapshot)
             pullFailed = false
             // Status is server-owned and can change either way (an edit
             // re-opens review, a verdict lands), so mirror it every refresh.
-            if let mine = await sync.fetchMyProfile(),
+            if let mine = await sync.fetchMyProfile(), self.sync === sync,
                mine.status != me.status || mine.pendingEdit != me.pendingEdit {
                 me.status = mine.status
                 me.pendingEdit = mine.pendingEdit
@@ -100,7 +135,7 @@ final class AppStore {
         } catch {
             // The banner says *that* it failed; the log says *why*.
             syncLog.error("pull failed: \(String(describing: error), privacy: .public)")
-            pullFailed = true
+            if self.sync === sync { pullFailed = true }
         }
     }
 
@@ -113,27 +148,55 @@ final class AppStore {
     /// Queues a mutation for delivery and kicks the drainer. In demo mode
     /// (no backend) there is nothing to deliver.
     func enqueue(_ op: PendingOp) {
+        localWrites += 1
         guard sync != nil else { return }
         outbox.append(op)
         persist()
         Task { await drainOutbox() }
     }
 
-    /// Sends queued ops in order; stops on the first failure (retried on
-    /// foreground, connectivity return, and before every pull). Ops are
-    /// idempotent server-side, so at-least-once delivery is safe.
+    /// Sends queued ops in order; stops on the first transient failure
+    /// (retried on foreground, connectivity return, and before every pull)
+    /// and drops what the server permanently refuses. Ops are idempotent
+    /// server-side, so at-least-once delivery is safe.
+    /// One drain runs at a time; everyone else waits for it, so "drained"
+    /// is true when this returns (sign-out and refresh depend on that).
     func drainOutbox() async {
-        guard let sync, !draining else { return }
-        draining = true
-        defer { draining = false }
-        while let op = outbox.first {
-            if await sync.perform(op) {
-                outbox.removeFirst()
+        if drainTask == nil {
+            drainTask = Task {
+                await drainOnce()
+                drainTask = nil
+            }
+        }
+        await drainTask?.value
+    }
+
+    private func drainOnce() async {
+        guard let sync else { return }
+        var serverKnowsMore = false
+        defer {
+            if serverKnowsMore { Task { await refreshFromServer() } }
+        }
+        while self.sync === sync, let op = outbox.first {
+            let result = await sync.perform(op)
+            // By identity, not removeFirst(): the queue can change while the
+            // send is in flight (markRead coalesces, deletes cancel sends).
+            if result != .retryLater, let i = outbox.firstIndex(of: op) {
+                outbox.remove(at: i)
+            }
+            switch result {
+            case .delivered:
                 if case .sendMessage(let message) = op {
                     failedMessageIDs.removeAll { $0 == message.id }
                 }
+                // The verdict is in by the time this returns; go read it.
+                if op == .requestReview { serverKnowsMore = true }
                 persist()
-            } else {
+            case .refused:
+                rollBack(op)
+                serverKnowsMore = true
+                persist()
+            case .retryLater:
                 // Mark stuck messages so the chat shows the retry affordance.
                 let stuck = outbox.compactMap { op -> UUID? in
                     if case .sendMessage(let m) = op { return m.id }
@@ -143,8 +206,29 @@ final class AppStore {
                     failedMessageIDs.append(id)
                 }
                 persist()
-                break
+                return
             }
+        }
+    }
+
+    /// Undoes the optimistic local copy of a write the server refused; the
+    /// refresh that follows restores whatever the server does have.
+    private func rollBack(_ op: PendingOp) {
+        switch op {
+        case .sendMessage(let message):
+            // Keep the text on screen as "not sent" rather than losing it.
+            if !failedMessageIDs.contains(message.id) { failedMessageIDs.append(message.id) }
+        case .upsertPledge(let pledge):
+            weekPledges.removeAll { $0.id == pledge.id }
+        case .createHandoff(let handoff):
+            handoffs.removeAll { $0.id == handoff.id }
+        case .upsertRSVP(let rsvp):
+            // Usually: someone else proposed this week's handoff first, so
+            // mine (and my RSVP to it) never existed on the server.
+            handoffRSVPs.removeAll { $0.handoffID == rsvp.handoffID }
+            handoffs.removeAll { $0.id == rsvp.handoffID }
+        default:
+            break
         }
     }
 
@@ -155,7 +239,8 @@ final class AppStore {
         monitor.pathUpdateHandler = { [weak self] path in
             guard path.status == .satisfied else { return }
             Task { @MainActor [weak self] in
-                await self?.drainOutbox()
+                // Back from offline: drains, then catches up (clears the banner).
+                await self?.refreshFromServer()
             }
         }
         monitor.start(queue: .main)
@@ -167,9 +252,12 @@ final class AppStore {
     func resubscribeMessages() {
         guard let sync else { return }
         messageSubscription?.cancel()
-        messageSubscription = sync.subscribeToMessages { [weak self] row in
+        messageSubscription = sync.subscribeToMessages(onConnect: { [weak self] in
+            // Messages sent while nobody was listening only come with a pull.
+            Task { await self?.refreshFromServer() }
+        }, { [weak self] row in
             self?.receiveRemoteMessage(row)
-        }
+        })
     }
 
     private let persistedToDisk: Bool
@@ -342,6 +430,7 @@ final class AppStore {
             // re-running the wizard.
             profileReadiness = .ready
             enqueue(.pushProfile(me))
+            enqueue(.requestReview)
         } else {
             prepareForProfileSetup(remoteName: remote.name)
         }
@@ -604,7 +693,8 @@ final class AppStore {
         deck.removeAll { $0.id == card.id }
         swipedIDs.append(card.id)
         lastSwipedCard = card
-        defer { persist() }
+        localWrites += 1
+        defer { localWrites += 1; persist() }
         switch card {
         case .person(let person):
             if let sync {
@@ -677,6 +767,11 @@ final class AppStore {
                                      senderName: name, text: row.text, sentAt: row.sent_at,
                                      isSystem: row.is_system))
         persist()
+        // Only my groups' messages reach me, so an unknown group means
+        // someone just added me to one.
+        if !groups.contains(where: { $0.id == row.group_id }) {
+            Task { await refreshFromServer() }
+        }
     }
 
     @discardableResult
@@ -706,7 +801,12 @@ final class AppStore {
 
     func retrySend(_ messageID: UUID) {
         failedMessageIDs.removeAll { $0 == messageID }
-        Task { await drainOutbox() }
+        let queued = outbox.contains { if case .sendMessage(let m) = $0 { return m.id == messageID }; return false }
+        if !queued, let message = messages.first(where: { $0.id == messageID }) {
+            deliver(message) // refused earlier, so no longer in the queue
+        } else {
+            Task { await drainOutbox() }
+        }
     }
 
     /// Removes my own message locally and server-side (plan 07-§3).
@@ -714,12 +814,10 @@ final class AppStore {
         guard message.senderID == me.id else { return }
         messages.removeAll { $0.id == message.id }
         failedMessageIDs.removeAll { $0 == message.id }
-        // If the send is still queued, cancel it instead of send-then-delete.
-        let wasQueued = outbox.contains { if case .sendMessage(let m) = $0 { return m.id == message.id }; return false }
+        // Cancel a queued send, and always delete too: the send may be on the
+        // wire, or have landed with its reply lost. Deleting nothing is fine.
         outbox.removeAll { if case .sendMessage(let m) = $0 { return m.id == message.id }; return false }
-        if !wasQueued {
-            enqueue(.deleteMessage(message.id))
-        }
+        enqueue(.deleteMessage(message.id))
         persist()
     }
 
@@ -751,6 +849,12 @@ final class AppStore {
     /// types it during setup; `profiles.referred_by` records it.
     var myReferralCode: String {
         String(me.id.uuidString.lowercased().replacingOccurrences(of: "-", with: "").prefix(8))
+    }
+
+    /// The invite code inside whatever was typed or pasted (people paste the
+    /// whole invite message); nil when there isn't one.
+    static func referralCode(in input: String) -> String? {
+        input.lowercased().matches(of: /\b[0-9a-f]{8}\b/).last.map { String($0.output) }
     }
 
     /// Personal invite message for share sheets (plans 03-D1 / 12-B).
@@ -806,7 +910,7 @@ final class AppStore {
     func proposeHandoff(spot: String, at date: Date, in group: MealGroup) {
         let week = WeekClock.weekStart()
         guard handoff(in: group, week: week) == nil else { return }
-        let handoff = Handoff(groupID: group.id, spot: spot, at: date,
+        let handoff = Handoff(groupID: group.id, spot: String(spot.prefix(120)), at: date,
                               proposedBy: me.id, weekStart: week)
         handoffs.append(handoff)
         // The proposer is implicitly going.

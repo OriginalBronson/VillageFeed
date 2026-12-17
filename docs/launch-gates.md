@@ -10,9 +10,25 @@ the stage where it can't wait any longer.
 
 - [x] App record exists in App Store Connect (bundle ID `com.bronsongarcia.VillageFeed`)
 - [ ] Build uploaded, installed on your own iPhone from TestFlight: sign up (email, Google, Apple), add a photo, swipe, match, chat
+- [ ] On two iPhones: chat still updates after locking the phone for a few minutes; deleting an account that started a group works
+- [ ] Test profiles (Testianna, any others) removed
 - [ ] Friends know: no notifications yet, no password reset, tell you directly if anything is stuck
 
 ## beta — people you can't text
+
+From the readiness review (2026-12-17), most important first:
+
+- [ ] Photos: the `photos` bucket can be listed by anyone with the public key, including unreviewed images; no size or type limit. Own-folder SELECT policy, 5 MB, `image/jpeg`
+- [ ] ZIPs: every signed-in user's app can read everyone's exact ZIP. Serve distance from the server, then revoke the column (client and server must change together)
+- [ ] `anon` still holds table grants, so only RLS stands between the public key and the data; revoke them as 0017 intended
+- [ ] AI reviews have no per-user limit: set a spend cap in the Anthropic console, then cap reviews per user per day in `moderate-profile`
+- [ ] A dish paused by an incident report stays hidden even after `resolve_case` approves; also limit who can file incidents
+- [ ] Deleted messages and changed pledges stay on other members' phones (`applyRemote` merges, never removes)
+- [ ] Merge the corrected privacy policy to `main`: the app links to the `main` copy, which still says photos aren't sent to the AI and ZIPs are never shared
+- [ ] Before turning push on: `send-push` compares against the old key format, and a second account on the same phone can't register its token (`device_tokens` RLS)
+- [ ] Build number raised for every upload; changes to tables stay compatible with builds still installed
+
+Set up earlier but unfinished:
 
 - [ ] Reports reach a human: nothing invokes `moderate-profile` for report cases today, so a reported person stays frozen silently (webhook on `review_cases` INSERT)
 - [ ] Review email received in a real test (DISPATCH-3 has no step for this; needs Resend account)
@@ -30,5 +46,6 @@ the stage where it can't wait any longer.
 - [ ] Age rating, privacy label, screenshots, description (plan 01-B3)
 - [ ] Pre-confirmed demo account and review notes (plan 01-B5)
 - [ ] Legal docs on a stable hosted URL (DISPATCH-3 phase 2)
-- [ ] Release built by `release.yml` from a tag (needs the three `ASC_*` GitHub secrets)
+- [ ] Release built by `release.yml` from a tag (needs the three `ASC_*` GitHub secrets, a runner with Xcode 26, and build numbers offset past the hand-uploaded ones)
+- [ ] Two likes landing in the same instant can lose the match (lock the pair in `handle_swipe_match`); `mutual_like` reveals likes without Plus
 - [ ] Two beta users complete a real trade

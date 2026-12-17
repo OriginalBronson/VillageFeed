@@ -9,7 +9,7 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 
-select plan(24);
+select plan(26);
 
 -- ---------- Seed users ----------
 insert into auth.users (id, email) values
@@ -186,6 +186,19 @@ select test_as('00000000-0000-0000-0000-00000000000a');
 select throws_ok(
   $$ select public.resolve_case(gen_random_uuid(), true) $$,
   '42501', null, 'app users cannot resolve review cases');
+
+-- ---------- A group's creator can delete their account (0025) ----------
+select set_config('role', 'none', true);
+insert into public.groups (id, name, created_by) values
+  ('00000000-0000-0000-0000-000000000e02', 'Just A', '00000000-0000-0000-0000-00000000000a');
+select lives_ok(
+  $$ delete from auth.users where id = '00000000-0000-0000-0000-00000000000a' $$,
+  'someone who started a group can delete their account');
+select is(
+  (select string_agg(id || ':' || created_by, ',') from public.groups
+   where id in ('00000000-0000-0000-0000-000000000e01', '00000000-0000-0000-0000-000000000e02')),
+  '00000000-0000-0000-0000-000000000e01:00000000-0000-0000-0000-000000000020',
+  'shared groups pass to another member; empty ones go');
 
 select * from finish();
 rollback;

@@ -80,8 +80,9 @@ struct VillageFeedApp: App {
                 // realtime socket that died in the background (plan 08).
                 if scenePhase == .active, store.sync != nil {
                     Task {
-                        await store.refreshFromServer()
+                        // Listen before pulling so nothing lands in the gap.
                         store.resubscribeMessages()
+                        await store.refreshFromServer()
                     }
                 }
             }
@@ -117,8 +118,8 @@ struct VillageFeedApp: App {
                     // Report the StoreKit entitlement before the first pull so
                     // who_liked_me() identities are already unlocked for subscribers.
                     await sync.syncEntitlement(jws: entitlements.latestTransactionJWS)
-                    await store.refreshFromServer()
                     store.resubscribeMessages()
+                    await store.refreshFromServer()
                 }
             }
             // A purchase (or lapse) mid-session: mirror it server-side, then

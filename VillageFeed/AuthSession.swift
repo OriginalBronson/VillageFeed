@@ -35,6 +35,10 @@ final class AuthSession {
         guard let client else { return }
         if let session = try? await client.auth.session {
             apply(session)
+        } else if let saved = client.auth.currentSession {
+            // Expired token and no network: still signed in. Show saved data;
+            // the token renews once we're back online.
+            apply(saved)
         } else {
             state = .signedOut
         }

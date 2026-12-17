@@ -126,7 +126,7 @@ private struct SetupBasicsStep: View {
                     .keyboardType(.numberPad)
                     .textContentType(.postalCode)
                 }
-                Text("Your ZIP is how we find cooks near you. It's never shown — VillageFeed never collects your precise location.")
+                Text("Your ZIP is how we find cooks near you. It isn't shown on your card, and VillageFeed never collects your precise location.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 // Invite attribution (plan 12-B): tells us which loops work.

@@ -8,6 +8,7 @@ struct ProfileView: View {
     @State private var addingDish = false
     @State private var editingDish: Dish?
     @State private var confirmingDeletion = false
+    @State private var deletionFailed = false
     @State private var previewingCard = false
 
     var body: some View {
@@ -57,7 +58,7 @@ struct ProfileView: View {
                     ))
                     .keyboardType(.numberPad)
                     .textContentType(.postalCode)
-                    Text("Your ZIP connects you with cooks in your area — it's never shown to anyone.")
+                    Text("Your ZIP connects you with cooks in your area — it isn't shown on your card.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                     TextField("Bio", text: $store.me.bio, axis: .vertical)
@@ -103,6 +104,7 @@ struct ProfileView: View {
                     } label: {
                         Label("Advertise a dish", systemImage: "plus.circle")
                     }
+                    .disabled(store.me.dishes.count >= 20) // server limit (0020)
                 }
 
                 Section {
@@ -236,6 +238,8 @@ struct ProfileView: View {
                     Task {
                         if await auth.deleteAccount() {
                             store.wipeLocalState()
+                        } else {
+                            deletionFailed = true
                         }
                     }
                 }
@@ -243,6 +247,12 @@ struct ProfileView: View {
             } message: {
                 Text("Your profile, dishes, groups, messages, and matches are permanently deleted from VillageFeed. This cannot be undone.")
             }
+            .alert("Your account wasn't deleted", isPresented: $deletionFailed) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text("\(auth.lastError ?? "Something went wrong.") Please try again, or email us and we'll remove it.")
+            }
+            .refreshable { await store.refreshFromServer() }
             .onChange(of: photoItem) {
                 Task {
                     if let data = try? await photoItem?.loadTransferable(type: Data.self) {

@@ -32,6 +32,16 @@ enum PendingOp: Codable, Equatable {
     case incident(dishID: UUID, detail: String)
 }
 
+/// What happened to one queued op.
+enum Delivery {
+    case delivered
+    /// Network, server trouble, rate limit: keep it queued and try again.
+    case retryLater
+    /// The server understood and said no; asking again can't change that.
+    /// Dropped, so one bad write never blocks the good ones behind it.
+    case refused
+}
+
 /// What AppStore needs from a backend — narrow enough to fake in tests
 /// ("message sent while offline survives relaunch and reaches the backend
 /// exactly once" is the test that proves the outbox).
@@ -42,12 +52,13 @@ protocol SyncBackend: AnyObject {
     /// Forces a new access token. For when the server says ours expired
     /// even though the device's clock disagrees (clock skew).
     func refreshSession() async -> Bool
-    /// Executes one queued op; false = retry later (op stays queued).
-    func perform(_ op: PendingOp) async -> Bool
+    /// Executes one queued op.
+    func perform(_ op: PendingOp) async -> Delivery
     /// Direct-path swipe: the caller needs the mutual answer for the match
     /// sheet (bug 08-B3); a throw falls back to an enqueued .swipe op.
     func recordSwipe(targetID: UUID, kind: String, liked: Bool) async throws -> Bool
-    func subscribeToMessages(_ handler: @escaping @MainActor (MessageRow) -> Void) -> Task<Void, Never>
+    func subscribeToMessages(onConnect: @escaping @MainActor () -> Void,
+                             _ handler: @escaping @MainActor (MessageRow) -> Void) -> Task<Void, Never>
     func syncEntitlement(jws: String?) async
     func registerDeviceToken(_ token: String) async
 }

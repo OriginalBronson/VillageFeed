@@ -16,7 +16,7 @@ struct GroupsView: View {
                     ContentUnavailableView(
                         "No supper groups yet",
                         systemImage: "person.3",
-                        description: Text("Match with a cook in Discover, or swipe right on a group card to join one.")
+                        description: Text("Match with a cook in Discover, then start a group together.")
                     )
                 } else {
                     List {
@@ -83,6 +83,7 @@ struct GroupsView: View {
                             }
                         }
                     }
+                    .refreshable { await store.refreshFromServer() }
                 }
             }
             .navigationTitle("My Groups")
@@ -118,6 +119,7 @@ struct GroupsView: View {
         }
         .onChange(of: push.pendingRoute) { consumeGroupRoute() }
         .onAppear { consumeGroupRoute() }
+        .task { await store.refreshFromServer() } // matches aren't live; re-read per visit
     }
 
     private func consumeGroupRoute() {
