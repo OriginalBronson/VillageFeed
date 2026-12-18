@@ -139,7 +139,7 @@ function Signed({ uid }: { uid: string }) {
         {tab === "discover" && snap && <Discover uid={uid} me={me} snap={snap} refresh={refresh} />}
         {tab === "groups" && snap && <Groups uid={uid} me={me} groups={snap.groups} matches={matches} byID={byID} refresh={refresh} />}
         {tab === "likes" && snap && <Likes count={snap.likedMeCount} />}
-        {tab === "profile" && <ProfileTab uid={uid} me={me} blocked={people.filter((p) => snap?.blocked.has(p.id))} reload={() => { loadMe(); refresh(); }} />}
+        {tab === "profile" && <ProfileTab uid={uid} me={me} blocked={[...(snap?.blocked ?? [])]} reload={() => { loadMe(); refresh(); }} />}
       </main>
       <nav className="tabs">
         {(["discover", "groups", "likes", "profile"] as const).map((t) => (
@@ -217,8 +217,9 @@ function DishRow({ d }: { d: Dish }) {
 }
 
 /** Report (hides them pending review) and block, as on iOS. */
-function SafetyActions({ uid, person, detail, after }: { uid: string; person: { id: string; name: string }; detail?: string; after: () => void }) {
-  const [open, setOpen] = useState(false);
+function SafetyActions({ uid, person, detail, startOpen, after }: { uid: string; person: { id: string; name: string }; detail?: string;
+  startOpen?: boolean; after: () => void }) {
+  const [open, setOpen] = useState(!!startOpen);
   const [msg, setMsg] = useState("");
   if (!open) return <button className="link" onClick={() => setOpen(true)}>Report or block {person.name}</button>;
   const run = (f: () => Promise<void>, done: string) => f().then(() => { setMsg(done); after(); }, (e) => setMsg(e.message));
@@ -228,7 +229,7 @@ function SafetyActions({ uid, person, detail, after }: { uid: string; person: { 
         <p><b>Report {person.name}</b> (they're hidden right away while we review)</p>
         {api.REPORT_REASONS.map((r) => <button key={r} onClick={() => run(() => api.report(uid, person.id, r, detail), "Thanks, we'll review it.")}>{r}</button>)}
         <button className="danger" onClick={() => run(() => api.block(uid, person.id), `Blocked ${person.name}.`)}>Block {person.name}</button>
-        <button className="link" onClick={() => setOpen(false)}>Cancel</button>
+        <button className="link" onClick={() => { setOpen(false); if (startOpen) after(); }}>Cancel</button>
       </>}
     </div>
   );
@@ -313,7 +314,7 @@ function GroupView({ uid, group, matches, byID, back, refresh }: { uid: string; 
         ))}
         <div ref={end} />
       </div>
-      {reporting && <SafetyActions uid={uid} person={{ id: reporting.sender_id, name: name(reporting.sender_id) }} detail={reporting.text}
+      {reporting && <SafetyActions uid={uid} person={{ id: reporting.sender_id, name: name(reporting.sender_id) }} detail={reporting.text} startOpen
         after={() => { setReporting(null); refresh(); }} />}
       <form className="compose" onSubmit={submit}>
         <input value={text} maxLength={2000} placeholder="Message" onChange={(e) => setText(e.target.value)} />
@@ -335,7 +336,7 @@ function Likes({ count }: { count: number }) {
 
 // MARK: Profile
 
-function ProfileTab({ uid, me, blocked, reload }: { uid: string; me: Me; blocked: Profile[]; reload: () => void }) {
+function ProfileTab({ uid, me, blocked, reload }: { uid: string; me: Me; blocked: string[]; reload: () => void }) {
   const [editing, setEditing] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [err, setErr] = useState("");
@@ -345,9 +346,10 @@ function ProfileTab({ uid, me, blocked, reload }: { uid: string; me: Me; blocked
       <h1>Profile</h1>
       <PersonCard p={me} />
       <button className="primary" onClick={() => setEditing(true)}>Edit profile</button>
-      {blocked.length > 0 && <><h2>Blocked</h2>{blocked.map((p) => (
-        <div key={p.id} className="listrow"><span>{p.name}</span>
-          <button onClick={() => api.unblock(uid, p.id).then(reload, (e) => setErr(e.message))}>Unblock</button></div>))}</>}
+      {/* Blocked people's profiles are hidden from you, so there's no name to show. */}
+      {blocked.length > 0 && <><h2>Blocked</h2>{blocked.map((id, i) => (
+        <div key={id} className="listrow"><span>Blocked neighbor {i + 1}</span>
+          <button onClick={() => api.unblock(uid, id).then(reload, (e) => setErr(e.message))}>Unblock</button></div>))}</>}
       <h2>Account</h2>
       <p className="small"><a href={api.TERMS_URL} target="_blank">Terms of Service</a> · <a href={api.PRIVACY_URL} target="_blank">Privacy Policy</a></p>
       <button onClick={() => api.supabase.auth.signOut()}>Sign out</button>

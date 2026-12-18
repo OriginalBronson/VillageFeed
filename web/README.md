@@ -20,7 +20,7 @@ Not yet: handoff planner, push notifications, Sign in with Apple, Plus.
 ## Backend checklist (each needs your OK before it's applied)
 
 1. **Auth redirect URLs**: in Supabase (Authentication > URL Configuration), add `https://<web-host>/auth/callback` and `http://localhost:5173/auth/callback`. Google sign-in and reset links need these; email/password works without them.
-2. **delete-account CORS**: `supabase/functions/delete-account` now answers the browser's preflight (`_shared/cors.ts`); its JWT check is unchanged. Deploy with `supabase functions deploy delete-account --project-ref swjnmgfyvagkyugsndiv`. Until then, Delete account fails on the web only.
+2. **CORS for delete-account and moderate-profile**: both now answer the browser's preflight (`_shared/cors.ts`); their JWT checks are unchanged. Deploy with `supabase functions deploy delete-account moderate-profile --project-ref swjnmgfyvagkyugsndiv`. Until then, profiles made on the web stay in review, and Delete account fails on the web.
 3. Once the host is known, pin the CORS origin in `_shared/cors.ts` (it's `*` for now).
 
 ## Hosting (free, static)

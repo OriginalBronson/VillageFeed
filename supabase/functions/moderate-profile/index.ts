@@ -16,6 +16,7 @@
 //          Resend, RESEND_API_KEY) with a one-line resolve_case to run (0024).
 
 import { createClient } from "jsr:@supabase/supabase-js@2";
+import { withCors } from "../_shared/cors.ts";
 
 const PROJECT_REF = "swjnmgfyvagkyugsndiv";
 
@@ -72,7 +73,7 @@ const photoURL = (path: string) =>
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 
-Deno.serve(async (req) => {
+Deno.serve(withCors(async (req) => {
   const authHeader = req.headers.get("Authorization") ?? "";
   const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
   const supabase = createClient(Deno.env.get("SUPABASE_URL")!, serviceKey);
@@ -269,4 +270,4 @@ Deno.serve(async (req) => {
   return new Response(JSON.stringify({ triaged: results }), {
     headers: { "content-type": "application/json" },
   });
-});
+}));

@@ -133,6 +133,9 @@ export async function saveProfile(uid: string, p: { name: string; bio: string; p
     id: uid, name: p.name.trim().slice(0, 80), bio: p.bio.slice(0, 1000), photo_path: p.photo_path,
     dishes: p.dishes.map((d) => ({ ...d, owner_id: uid })),
   }));
+  // Ask for review now, as iOS does (.requestReview). Best effort: if it
+  // fails, the next save asks again.
+  await supabase.functions.invoke("moderate-profile", { method: "POST" }).catch(() => {});
 }
 
 /** Records the swipe; true when the like is mutual (the server trigger makes the match). */

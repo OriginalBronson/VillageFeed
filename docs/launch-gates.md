@@ -52,5 +52,6 @@ Set up earlier but unfinished:
 
 ## Web app (Android testers)
 - [ ] Add the web host and localhost `/auth/callback` to Supabase Auth redirect URLs (web/README.md)
-- [ ] Deploy delete-account with CORS; then pin the origin in `supabase/functions/_shared/cors.ts`
+- [ ] Deploy delete-account and moderate-profile with CORS (web sign-ups are never reviewed until then); then pin the origin in `supabase/functions/_shared/cors.ts`
+- [ ] Remove the "Web Tester" test profile (web/.test-account) along with the other test profiles
 - [ ] Web has no push and no handoff planner yet; tell web testers before they rely on it
