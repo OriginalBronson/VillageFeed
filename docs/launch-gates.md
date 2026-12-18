@@ -55,4 +55,5 @@ Set up earlier but unfinished:
 - [x] Deploy delete-account and moderate-profile with CORS (deployed 2026-12-18)
 - [ ] Pin the origin in `supabase/functions/_shared/cors.ts`
 - [ ] Remove the "Web Tester" test profile (web/.test-account) along with the other test profiles
+- [ ] Remove the 4 demo profiles (Maya, Dev, Rosa, Sam; added 2026-12-18): `delete from auth.users where email like 'demo-%@villagefeed.invalid'`
 - [ ] Web has no push and no handoff planner yet; tell web testers before they rely on it
