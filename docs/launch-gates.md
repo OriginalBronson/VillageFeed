@@ -51,7 +51,7 @@ Set up earlier but unfinished:
 - [ ] Two beta users complete a real trade
 
 ## Web app (Android testers)
-- [ ] Add the web host and localhost `/auth/callback` to Supabase Auth redirect URLs (web/README.md)
+- [x] Add https://villagefeed.vercel.app/auth/callback to Supabase Auth redirect URLs (2026-12-18; localhost not added)
 - [x] Deploy delete-account and moderate-profile with CORS (deployed 2026-12-18)
 - [ ] Pin the origin in `supabase/functions/_shared/cors.ts`
 - [ ] Remove the "Web Tester" test profile (web/.test-account) along with the other test profiles
