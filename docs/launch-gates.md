@@ -49,3 +49,8 @@ Set up earlier but unfinished:
 - [ ] Release built by `release.yml` from a tag (needs the three `ASC_*` GitHub secrets, a runner with Xcode 26, and build numbers offset past the hand-uploaded ones)
 - [ ] Two likes landing in the same instant can lose the match (lock the pair in `handle_swipe_match`); `mutual_like` reveals likes without Plus
 - [ ] Two beta users complete a real trade
+
+## Web app (Android testers)
+- [ ] Add the web host and localhost `/auth/callback` to Supabase Auth redirect URLs (web/README.md)
+- [ ] Deploy delete-account with CORS; then pin the origin in `supabase/functions/_shared/cors.ts`
+- [ ] Web has no push and no handoff planner yet; tell web testers before they rely on it

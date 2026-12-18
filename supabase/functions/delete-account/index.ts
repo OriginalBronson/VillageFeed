@@ -5,8 +5,9 @@
 // Deploy:  supabase functions deploy delete-account
 
 import { createClient } from "jsr:@supabase/supabase-js@2";
+import { withCors } from "../_shared/cors.ts";
 
-Deno.serve(async (req) => {
+Deno.serve(withCors(async (req) => {
   const authHeader = req.headers.get("Authorization");
   if (!authHeader) {
     return new Response(JSON.stringify({ error: "missing bearer token" }), { status: 401 });
@@ -40,4 +41,4 @@ Deno.serve(async (req) => {
   return new Response(JSON.stringify({ deleted: user.id }), {
     headers: { "content-type": "application/json" },
   });
-});
+}));
