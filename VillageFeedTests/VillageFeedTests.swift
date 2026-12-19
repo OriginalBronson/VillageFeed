@@ -2,10 +2,25 @@ import Testing
 import PostgREST
 import Foundation
 import UIKit
+import SwiftUI
 @testable import VillageFeed
 
 @MainActor
 struct VillageFeedTests {
+
+    /// A wide photo once made the whole Discover card wider than the screen.
+    @Test func widePhotoNeverWidensItsCard() throws {
+        let wide = UIGraphicsImageRenderer(size: CGSize(width: 3000, height: 1000)).image { ctx in
+            UIColor.orange.setFill(); ctx.fill(CGRect(x: 0, y: 0, width: 3000, height: 1000))
+        }
+        let data = try #require(wide.jpegData(compressionQuality: 0.5))
+        let card = VStack(alignment: .leading) {
+            PhotoView(photo: .data(data), height: 320)
+            Text("Name")
+        }
+        let size = UIHostingController(rootView: card).sizeThatFits(in: CGSize(width: 320, height: 2000))
+        #expect(size.width <= 320)
+    }
 
     @Test func swipeRightOnMutualLikeCreatesMatch() async {
         let store = AppStore(persisted: false, seeded: true)

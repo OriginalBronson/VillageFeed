@@ -122,41 +122,47 @@ struct PhotoView: View {
     let photo: Photo
     var height: CGFloat = 280
 
+    // The image draws in an overlay so it can't size the card: a fill-scaled
+    // wide photo laid out directly reports its full width and pushes the
+    // whole card past the screen edges.
     var body: some View {
-        Group {
-            switch photo {
-            case .placeholder(let emoji, let hue):
-                ZStack {
-                    LinearGradient(colors: [Color(hue: hue, saturation: 0.45, brightness: 0.95),
-                                            Color(hue: hue, saturation: 0.65, brightness: 0.7)],
-                                   startPoint: .topLeading, endPoint: .bottomTrailing)
-                    Text(emoji).font(.system(size: height * 0.4))
-                }
-            case .data(let data):
-                if let image = UIImage(data: data) {
-                    Image(uiImage: image)
-                        .resizable()
-                        .scaledToFill()
-                } else {
-                    Color.gray
-                }
-            case .remote(let url):
-                AsyncImage(url: url) { phase in
-                    switch phase {
-                    case .success(let image):
-                        image.resizable().scaledToFill()
-                    default:
-                        ZStack {
-                            Color(hue: 0.09, saturation: 0.3, brightness: 0.9)
-                            Text("🍽️").font(.system(size: height * 0.3))
-                        }
+        Color.clear
+            .frame(maxWidth: .infinity)
+            .frame(height: height)
+            .overlay { content }
+            .clipped()
+    }
+
+    @ViewBuilder private var content: some View {
+        switch photo {
+        case .placeholder(let emoji, let hue):
+            ZStack {
+                LinearGradient(colors: [Color(hue: hue, saturation: 0.45, brightness: 0.95),
+                                        Color(hue: hue, saturation: 0.65, brightness: 0.7)],
+                               startPoint: .topLeading, endPoint: .bottomTrailing)
+                Text(emoji).font(.system(size: height * 0.4))
+            }
+        case .data(let data):
+            if let image = UIImage(data: data) {
+                Image(uiImage: image)
+                    .resizable()
+                    .scaledToFill()
+            } else {
+                Color.gray
+            }
+        case .remote(let url):
+            AsyncImage(url: url) { phase in
+                switch phase {
+                case .success(let image):
+                    image.resizable().scaledToFill()
+                default:
+                    ZStack {
+                        Color(hue: 0.09, saturation: 0.3, brightness: 0.9)
+                        Text("🍽️").font(.system(size: height * 0.3))
                     }
                 }
             }
         }
-        .frame(height: height)
-        .frame(maxWidth: .infinity)
-        .clipped()
     }
 }
 
